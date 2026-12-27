@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nifty 500 squeeze scanner</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f8;--card:#fff;--ink:#182026;--dim:#5d6972;--line:#dfe3e6;--up:#0a7a45;--down:#b3261e;--warn:#8a5300;--accent:#1f5fa8}
+@media(prefers-color-scheme:dark){:root{--bg:#12161a;--card:#1b2126;--ink:#e6eaed;--dim:#9aa6af;--line:#2d353c;--up:#4cc38a;--down:#ff8a80;--warn:#f0b35a;--accent:#7db4f0}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main,header{max-width:1240px;margin:0 auto;padding:0 20px}header{padding-top:20px;display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:28px 0 8px}.dim{color:var(--dim)}.grow{flex:1}
+.mode{font-weight:650;padding:4px 12px;border-radius:6px;border:1px solid var(--line);background:var(--card)}
+.mode.real{background:var(--down);color:#fff;border-color:var(--down)}@media(prefers-color-scheme:dark){.mode.real{color:#12161a}}
+button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 12px;cursor:pointer}
+button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button.stop{color:var(--down)}
+#line{padding-top:8px}#error{color:var(--down)}.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:8px 12px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}
+th{font-weight:550;color:var(--dim);font-size:13px;border-top:0}.l{text-align:left}td.why{white-space:normal;min-width:220px}td b{font-weight:650}
+.up{color:var(--up)}.down{color:var(--down)}.warn{color:var(--warn)}.empty{padding:18px;color:var(--dim)}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);max-width:380px}dialog p{margin:0 0 12px}
+input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%;margin-bottom:12px}
+.row{display:flex;gap:8px;justify-content:flex-end}footer{padding:24px 0;color:var(--dim);font-size:13px}
+</style></head><body>
+<header><h1>Nifty 500 squeeze scanner</h1><span id="mode" class="mode">Shadow</span><span class="grow"></span>
+<button id="switch"></button><button id="kill" class="stop"></button></header>
+<main><div id="line" class="dim">Loading</div><div id="error" role="alert"></div>
+<h2>Signals</h2><div class="wrap" id="signals"></div>
+<h2>Ready to break out <span class="dim" id="readyn"></span></h2><div class="wrap" id="ready"></div><p><button id="more" hidden></button></p>
+<h2>Breakouts not taken today</h2><div class="wrap" id="skipped"></div>
+<footer>Results are in R: 1R is the distance from entry to the first stop. Ready to break out is a watchlist, not a buy list.</footer></main>
+<dialog id="ask"><form method="dialog"><p id="askText"></p><input id="pin" type="password" inputmode="numeric" autocomplete="off" aria-label="Admin PIN" placeholder="Admin PIN">
+<p id="askError" class="down" role="alert"></p><div class="row"><button value="no" type="button" id="no">Cancel</button><button id="yes">Confirm</button></div></form></dialog>
+<script>
+const $=id=>document.getElementById(id);let S=null,all=false,act=null;
+const n=v=>v==null?"":Number(v).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const when=s=>{const d=s.slice(0,10),t=s.slice(11,16);return d===S.now.slice(0,10)?t:d.slice(8)+"/"+d.slice(5,7)+" "+t};
+function table(box,heads,rows,empty){box.textContent="";if(!rows.length){const e=document.createElement("div");e.className="empty";e.textContent=empty;box.append(e);return}
+ const t=document.createElement("table"),h=t.createTHead().insertRow();heads.forEach(([x,c])=>{const e=document.createElement("th");e.scope="col";e.textContent=x;e.className=c||"";h.append(e)});
+ const b=t.createTBody();rows.forEach(r=>{const tr=b.insertRow();r.forEach((v,i)=>{const td=tr.insertCell(),[x,c]=Array.isArray(v)?v:[v,""];td.className=((heads[i][1]||"")+" "+(c||"")).trim();
+  if(i===1&&heads[1][0]==="Stock"){const e=document.createElement("b");e.textContent=x;td.append(e)}else td.textContent=x??""})});box.append(t)}
+function draw(){const s=S.status,real=S.mode==="real",sc=s.scan;
+ $("mode").textContent=real?"REAL ORDERS":"Shadow";$("mode").className="mode"+(real?" real":"");
+ $("switch").textContent=real?"Switch to Shadow":"Switch to Real";$("kill").textContent=S.paused?"Resume signals":"Kill switch";
+ $("line").textContent=[S.paused?"Signals paused":s.state,s.count?s.count+" stocks":"",sc?`last scan ${s.last_scan.slice(11,16)}: ${sc.coils} in a squeeze, ${sc.above} above the box, ${sc.passed} passed (${sc.secs}s)`:"",
+  s.vix!=null?`India VIX percentile ${Math.round(s.vix)}`:"",s.unmapped.length?`not found at Dhan: ${s.unmapped.join(", ")}`:"",s.no_data.length?`no candles: ${s.no_data.join(", ")}`:""].filter(Boolean).join(" · ");
+ $("error").textContent=s.error||"";
+ const st={OPEN:"Open",RUNNING:"T1 done"};
+ table($("signals"),[["Time","l"],["Stock","l"],["Entry"],["Price now"],["Stop"],["T1"],["T2"],["T3"],["Score"],["Result"],["Status","l"],["Orders","l why"]],
+  S.trades.map(t=>[when(t.opened),t.symbol,n(t.entry),n(t.exit??t.ltp),n(t.stop),n(t.tp1),n(t.tp2),n(t.tp3),t.score.toFixed(2),[(t.r>0?"+":"")+t.r.toFixed(2)+"R",t.r>0?"up":t.r<0?"down":""],
+   st[t.status]||t.exit_reason,t.live?[t.live.note,/CHECK|REJECTED|UNPROTECTED/.test(t.live.note)?"down":""]:["Shadow","dim"]]),"No signals yet.");
+ $("readyn").textContent=S.ready.length?`(${S.ready.length})`:"";
+ table($("ready"),[["","l"],["Stock","l"],["Price"],["Breaks above"],["Distance"],["Box low"],["Hours in squeeze"],["Since","l"]],
+  (all?S.ready:S.ready.slice(0,15)).map(r=>[r.dist<.25?["Very close","up"]:r.dist<.5?["Close","warn"]:"",r.symbol,n(r.price),n(r.hi),r.dist.toFixed(2)+"%",n(r.lo),r.bars,when(r.since)]),"No stock is inside a qualifying 1-hour squeeze.");
+ $("more").hidden=S.ready.length<=15;$("more").textContent=all?"Show 15":"Show all";
+ table($("skipped"),[["Time","l"],["Stock","l"],["Score"],["Reason","l why"]],S.decisions.map(d=>[d.at.slice(11,16),d.symbol,d.score==null?"":d.score.toFixed(2),d.reason]),"Nothing rejected today.")}
+async function load(){try{const r=await fetch("/api/state",{cache:"no-store"});if(!r.ok)throw 0;S=await r.json();draw()}catch(e){$("error").textContent="The scanner is not answering. Prices on this page may be old."}}
+async function send(action,pin){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin})});const m=(await r.json()).message;return[r.ok,m]}
+function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value="";$("ask").showModal()}
+$("switch").onclick=async()=>{if(!S)return;if(S.mode==="real"){await send("shadow");load()}else ask("real",`Send real buy orders to Dhan for new signals, up to ₹${n(S.capital)} each?`)};
+$("kill").onclick=()=>{if(!S)return;S.paused?ask("resume","Resume taking new signals?"):ask("kill","Close every open trade now, real and shadow, and stop new signals?")};
+$("no").onclick=()=>$("ask").close();
+$("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value);if(ok){$("ask").close();load()}else $("askError").textContent=m};
+$("more").onclick=()=>{all=!all;draw()};load();setInterval(load,5000);
+</script></body></html>

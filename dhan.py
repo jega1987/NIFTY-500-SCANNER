@@ -1,0 +1,263 @@
+"""
+DhanHQ v2: login, candles, prices, orders. Adapted from the F&O scanner's dhan_data.py.
+
+Login, in order: DHAN_ACCESS_TOKEN if it still works, the token saved in
+data/token.json, then a new one from DHAN_CLIENT_ID + DHAN_PIN + DHAN_TOTP_SECRET.
+Tokens last up to 24 hours, so only PIN + TOTP runs unattended from day to day.
+
+Dhan accepts order requests only from a static IP registered with it. When this
+machine does not have one, set ORDER_PROXY to a proxy that does; candles and
+prices never use it.
+"""
+import csv
+import io
+import json
+import logging
+import os
+import re
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pandas as pd
+
+from candles import COLS, session_only
+from config import cfg
+
+log = logging.getLogger("dhan")
+# The login URL carries the PIN and code, so request logging stays off.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+API, AUTH = "https://api.dhan.co/v2", "https://auth.dhan.co"
+MASTER_URL = "https://images.dhan.co/api-data/api-scrip-master.csv"
+AUTH_CODES = {"DH-901", "807", "808", "809", "810"}
+RATE_CODES = {"DH-904", "805"}
+IST = timedelta(hours=5, minutes=30)
+
+
+class DhanError(RuntimeError):
+    def __init__(self, message, code="", status=0):
+        super().__init__(message)
+        self.code, self.status = str(code), status
+
+    @property
+    def is_auth(self):
+        return self.code in AUTH_CODES or self.status == 401
+
+    @property
+    def uncertain(self):
+        """The request may have been carried out: no answer, or a server error."""
+        return self.status == 0 or self.status >= 500
+
+
+def norm(name):
+    return re.sub(r"[^A-Z0-9]", "", (name or "").upper().replace("&", "AND"))
+
+
+class Dhan:
+    def __init__(self, http=None, sleep=time.sleep):
+        self.client_id = os.getenv("DHAN_CLIENT_ID", "").strip()
+        self.http = http or httpx.Client(timeout=20)
+        proxy = os.getenv("ORDER_PROXY", "").strip()
+        self.order_http = httpx.Client(timeout=20, proxy=proxy) if proxy else self.http
+        self.sleep = sleep
+        self.token = ""
+        self.token_file = Path(cfg.DATA_DIR) / "token.json"
+        self._next = {}
+
+    # ---------------------------------------------------------------- login
+    def login(self):
+        if not self.client_id:
+            raise DhanError("DHAN_CLIENT_ID is not set")
+        for token in (os.getenv("DHAN_ACCESS_TOKEN", "").strip(), self._saved()):
+            if token and self._works(token):
+                return
+        pin, secret = os.getenv("DHAN_PIN", "").strip(), os.getenv("DHAN_TOTP_SECRET", "").strip()
+        if not (pin and secret):
+            raise DhanError("No working Dhan token. Set DHAN_PIN and DHAN_TOTP_SECRET, or a fresh "
+                            "DHAN_ACCESS_TOKEN")
+        import pyotp
+        totp = pyotp.TOTP(secret.replace(" ", ""))
+        if 30 - time.time() % 30 < 3:
+            self.sleep(3.5)
+        try:
+            r = self.http.post(f"{AUTH}/app/generateAccessToken",
+                               params={"dhanClientId": self.client_id, "pin": pin, "totp": totp.now()})
+            body = r.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise DhanError(f"Dhan login did not answer ({type(exc).__name__})") from None
+        token = body.get("accessToken") if isinstance(body, dict) else None
+        if not token:
+            why = (body.get("message") or body.get("errorMessage")) if isinstance(body, dict) else ""
+            raise DhanError(f"Dhan login failed: {why or r.status_code}", "login")
+        if not self._works(token):
+            raise DhanError("Dhan rejected the new token", "login")
+        self.token_file.parent.mkdir(parents=True, exist_ok=True)
+        self.token_file.touch(mode=0o600)
+        self.token_file.write_text(json.dumps({"client": self.client_id, "token": token}))
+
+    def _saved(self):
+        try:
+            d = json.loads(self.token_file.read_text())
+            return d["token"] if d.get("client") == self.client_id else None
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def _works(self, token):
+        self.token = token
+        try:
+            self.profile = self.call("GET", "/profile", lane="other", retries=2) or {}
+            return True
+        except DhanError as exc:
+            if exc.is_auth or 400 <= exc.status < 500:
+                return False
+            raise
+
+    # ----------------------------------------------------------------- http
+    def call(self, method, path, body=None, lane="data", retries=4):
+        gap = {"data": 1 / cfg.DATA_CALLS_PER_SEC, "quote": 1.05, "order": 0.12, "other": 0.06}[lane]
+        client = self.order_http if lane == "order" else self.http
+        last = None
+        for attempt in range(retries):
+            wait = self._next.get(lane, 0) - time.monotonic()
+            if wait > 0:
+                self.sleep(wait)
+            self._next[lane] = time.monotonic() + gap
+            try:
+                r = client.request(method, API + path, json=body, headers={
+                    "access-token": self.token, "client-id": self.client_id,
+                    "Accept": "application/json"})
+            except httpx.HTTPError as exc:
+                last = DhanError(f"Dhan did not answer ({type(exc).__name__})", "network")
+            else:
+                try:
+                    data = r.json() if r.content else {}
+                except ValueError:
+                    data = None
+                failed = isinstance(data, dict) and str(data.get("status", "")).lower() in ("failure", "failed")
+                if r.status_code < 300 and data is not None and not failed:
+                    return data
+                code, msg = self._why(data, r)
+                last = DhanError(msg, code, r.status_code)
+                if not (code in RATE_CODES or r.status_code == 429 or r.status_code >= 500):
+                    raise last
+            if attempt + 1 < retries:
+                self.sleep(1 + attempt * 1.5)
+        raise last
+
+    @staticmethod
+    def _why(data, r):
+        if isinstance(data, dict):
+            if data.get("errorCode") or data.get("errorMessage"):
+                return str(data.get("errorCode", "")), str(data.get("errorMessage") or data.get("errorType"))
+            rem = data.get("remarks") or data.get("data")
+            if isinstance(rem, dict) and rem:
+                code, msg = next(iter(rem.items()))
+                return str(rem.get("error_code", code)), str(rem.get("error_message", msg))
+            if rem:
+                return "", str(rem)
+        return str(r.status_code), f"Dhan answered HTTP {r.status_code}"
+
+    # ----------------------------------------------------------- market data
+    def instruments(self):
+        """({symbol: (security id, tick)}, {normalised index name: security id})"""
+        r = self.http.get(MASTER_URL, timeout=120, follow_redirects=True)
+        r.raise_for_status()
+        return self.parse_master(r.text)
+
+    @staticmethod
+    def parse_master(text):
+        stocks, indices = {}, {}
+        for row in csv.DictReader(io.StringIO(text)):
+            seg = (row.get("SEM_SEGMENT") or "").strip().upper()
+            sid = (row.get("SEM_SMST_SECURITY_ID") or "").strip()
+            sym = (row.get("SEM_TRADING_SYMBOL") or "").strip().upper()
+            if (row.get("SEM_EXM_EXCH_ID") or "").strip().upper() != "NSE" or not sid or not sym:
+                continue
+            if seg == "E":
+                series = (row.get("SEM_SERIES") or "EQ").strip().upper()
+                if series == "EQ" or (series in ("BE", "BZ", "RR", "IV") and sym not in stocks):
+                    try:
+                        tick = float(row.get("SEM_TICK_SIZE") or 0) / 100     # paise
+                    except ValueError:
+                        tick = 0.0
+                    stocks[sym] = (sid, tick)
+            elif seg == "I":
+                for name in (sym, row.get("SM_SYMBOL_NAME"), row.get("SEM_CUSTOM_SYMBOL")):
+                    if norm(name):
+                        indices.setdefault(norm(name), sid)
+        return stocks, indices
+
+    def candles(self, sid, start, end, index=False):
+        """5-minute candles. Dhan serves up to 90 days per request."""
+        d = self.call("POST", "/charts/intraday", {
+            "securityId": str(sid), "exchangeSegment": "IDX_I" if index else "NSE_EQ",
+            "instrument": "INDEX" if index else "EQUITY", "interval": "5", "oi": False,
+            "fromDate": start.strftime("%Y-%m-%d %H:%M:%S"), "toDate": end.strftime("%Y-%m-%d %H:%M:%S")})
+        return session_only(self._frame(d))
+
+    def daily_closes(self, sid, start, end):
+        """[(date, close)] of an index."""
+        d = self.call("POST", "/charts/historical", {
+            "securityId": str(sid), "exchangeSegment": "IDX_I", "instrument": "INDEX", "expiryCode": 0,
+            "oi": False, "fromDate": start.isoformat(), "toDate": end.isoformat()})
+        f = self._frame(d)
+        return list(zip(f["timestamp"].dt.date, f["close"]))
+
+    @staticmethod
+    def _frame(d):
+        if isinstance(d.get("data"), dict):
+            d = d["data"]
+        ts = d.get("timestamp") or []
+        if not ts:
+            return pd.DataFrame({c: pd.Series(dtype="datetime64[ns]" if c == "timestamp" else float)
+                                 for c in COLS})
+        f = pd.DataFrame({c: d[c] for c in COLS[1:]}, dtype=float)
+        f.insert(0, "timestamp", (pd.to_datetime(pd.Series(ts, dtype=float), unit="s") + IST)
+                 .dt.round("s").astype("datetime64[ns]"))
+        return (f.dropna(subset=COLS[1:5]).drop_duplicates("timestamp", keep="last")
+                .sort_values("timestamp").reset_index(drop=True))
+
+    def prices(self, sids):
+        """{security id: last price}, up to 1,000 stocks in one request."""
+        out = {}
+        for i in range(0, len(sids), 1000):
+            d = self.call("POST", "/marketfeed/ltp", {"NSE_EQ": [int(s) for s in sids[i:i + 1000]]},
+                          lane="quote", retries=2)
+            for sid, row in ((d.get("data") or {}).get("NSE_EQ") or {}).items():
+                if float(row.get("last_price") or 0) > 0:
+                    out[str(sid)] = float(row["last_price"])
+        return out
+
+    # ---------------------------------------------------------------- orders
+    # Placing is never retried here: orders.py first looks up what happened.
+    def place(self, sid, side, qty, kind, price, trigger, ref):
+        d = self.call("POST", "/orders", {
+            "dhanClientId": self.client_id, "correlationId": ref, "transactionType": side,
+            "exchangeSegment": "NSE_EQ", "productType": "CNC", "orderType": kind, "validity": "DAY",
+            "securityId": str(sid), "quantity": int(qty), "disclosedQuantity": 0,
+            "price": price, "triggerPrice": trigger, "afterMarketOrder": False}, lane="order", retries=1)
+        return str(d.get("orderId") or "")
+
+    def modify_stop(self, oid, qty, price, trigger):
+        self.call("PUT", f"/orders/{oid}", {
+            "dhanClientId": self.client_id, "orderId": oid, "orderType": "STOP_LOSS", "legName": "",
+            "quantity": int(qty), "price": price, "disclosedQuantity": 0, "triggerPrice": trigger,
+            "validity": "DAY"}, lane="order", retries=1)
+
+    def cancel(self, oid):
+        self.call("DELETE", f"/orders/{oid}", lane="order", retries=1)
+
+    def order(self, oid=None, ref=None):
+        d = self.call("GET", f"/orders/{oid}" if oid else f"/orders/external/{ref}", lane="order", retries=2)
+        if isinstance(d, dict) and isinstance(d.get("data"), (dict, list)):
+            d = d["data"]
+        if isinstance(d, list):
+            d = d[0] if d else {}
+        return d or {}
+
+    def funds(self):
+        d = self.call("GET", "/fundlimit", lane="other")
+        return float(d.get("availabelBalance") or d.get("availableBalance") or 0)   # Dhan's spelling
