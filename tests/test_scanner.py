@@ -257,7 +257,7 @@ def test_ticks():
 
 
 # --------------------------------------------------------------- controls
-def test_real_needs_the_pin_and_shadow_does_not(monkeypatch):
+def test_every_button_needs_the_pin(monkeypatch):
     w = type("W", (), {"store": Store(":memory:")})()
     web._wrong.clear()
     monkeypatch.delenv("ADMIN_PIN", raising=False)
@@ -265,21 +265,23 @@ def test_real_needs_the_pin_and_shadow_does_not(monkeypatch):
     monkeypatch.setenv("ADMIN_PIN", "4321")
     assert web.control(w, {"action": "real", "pin": "1"})[0] == 403 and w.store.get("mode") is None
     assert web.control(w, {"action": "real", "pin": "4321"})[0] == 200 and w.store.get("mode") == "real"
-    assert web.control(w, {"action": "shadow"})[0] == 200 and w.store.get("mode") == "shadow"
+    assert web.control(w, {"action": "shadow"})[0] == 403 and w.store.get("mode") == "real"
+    assert web.control(w, {"action": "shadow", "pin": "4321"})[0] == 200 and w.store.get("mode") == "shadow"
+    assert web.control(w, {"action": "kill"})[0] == 403 and not w.store.get("paused")
+
+
+def test_wrong_pins_are_limited(monkeypatch):
+    w = type("W", (), {"store": Store(":memory:")})()
+    web._wrong.clear()
+    monkeypatch.setenv("ADMIN_PIN", "4321")
     for _ in range(5):
-        web.control(w, {"action": "real", "pin": "0"})
-    assert web.control(w, {"action": "real", "pin": "4321"})[0] == 429
-
-
-def test_public_dashboard_needs_a_password(monkeypatch):
-    import base64
-    monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
-    assert web.refused(None) is None
-    monkeypatch.setattr(cfg, "HOST", "0.0.0.0")
-    assert web.refused(None)[0] == 503
-    monkeypatch.setenv("DASHBOARD_PASSWORD", "long one")
-    assert web.refused(None)[0] == web.refused("Basic !!")[0] == 401
-    assert web.refused("Basic " + base64.b64encode(b"jega:long one").decode()) is None
+        assert web.control(w, {"action": "kill", "pin": "0"}, "stranger")[0] == 403
+    assert web.control(w, {"action": "kill", "pin": "4321"}, "stranger")[0] == 429
+    assert web.control(w, {"action": "kill", "pin": "4321"}, "owner")[0] == 200
+    for i in range(25):
+        web.control(w, {"action": "kill", "pin": "0"}, f"other {i}")
+    assert web.control(w, {"action": "kill", "pin": "0"}, "new address")[0] == 429
+    web._wrong.clear()
 
 
 # ------------------------------------------------------------ a whole day

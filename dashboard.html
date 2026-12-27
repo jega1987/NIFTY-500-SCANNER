@@ -54,7 +54,7 @@ function draw(){const s=S.status,real=S.mode==="real",sc=s.scan;
 async function load(){try{const r=await fetch("/api/state",{cache:"no-store"});if(!r.ok)throw 0;S=await r.json();draw()}catch(e){$("error").textContent="The scanner is not answering. Prices on this page may be old."}}
 async function send(action,pin){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin})});const m=(await r.json()).message;return[r.ok,m]}
 function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value="";$("ask").showModal()}
-$("switch").onclick=async()=>{if(!S)return;if(S.mode==="real"){await send("shadow");load()}else ask("real",`Send real buy orders to Dhan for new signals, up to ₹${n(S.capital)} each?`)};
+$("switch").onclick=()=>{if(!S)return;S.mode==="real"?ask("shadow","Stop sending real buy orders for new signals? Open real positions are still managed."):ask("real",`Send real buy orders to Dhan for new signals, up to ₹${n(S.capital)} each?`)};
 $("kill").onclick=()=>{if(!S)return;S.paused?ask("resume","Resume taking new signals?"):ask("kill","Close every open trade now, real and shadow, and stop new signals?")};
 $("no").onclick=()=>$("ask").close();
 $("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value);if(ok){$("ask").close();load()}else $("askError").textContent=m};

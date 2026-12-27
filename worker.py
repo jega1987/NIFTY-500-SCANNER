@@ -126,6 +126,7 @@ class Worker:
         began = now
         self.note("Logging in to Dhan")
         self.dhan.login()
+        log.info("Logged in to Dhan")
         self.note("Loading the Nifty 500 list")
         members = self.get_list()
         ids, self.indices = self.dhan.instruments()
@@ -157,6 +158,7 @@ class Worker:
         self.day = self.ready_day = now.date()
         self.note("Ready", error=None, unmapped=missing, no_data=sorted(
             s for s in self.stocks if len(self.frames.get(s, ())) == 0))
+        log.info("Ready: %d stocks, %d without candles", len(self.stocks), len(self.status["no_data"]))
 
     def load_vix(self, now):
         sid = self.indices.get(norm("INDIA VIX"))

@@ -26,9 +26,11 @@ The service builds from the `Dockerfile` on every push to `main`. In its Variabl
 | Variable | Value |
 |---|---|
 | `DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET` | your Dhan login |
-| `DASHBOARD_PASSWORD` | a long password for the page; the browser accepts any user name |
-| `ADMIN_PIN`, `CAPITAL_PER_TRADE`, `ORDER_PROXY` | only for real orders, see below |
+| `ADMIN_PIN` | a long PIN for the kill switch and the Shadow / Real switch |
+| `CAPITAL_PER_TRADE`, `ORDER_PROXY` | only for real orders, see below |
 | `HOST`, `PORT` | `0.0.0.0` and `8000` |
+
+The dashboard has no login: anyone with the link can see it. The buttons need `ADMIN_PIN`.
 
 A volume at `/app/data` keeps the trade history. Do not push or change variables between 09:15 and
 15:30: each deploy restarts the scanner, and it needs a few minutes to load its candles again.

@@ -1,9 +1,9 @@
-"""The dashboard: one page, its data, and the PIN-protected controls."""
-import base64
+"""The dashboard: a page anyone with the link can read, and controls that need ADMIN_PIN."""
 import hmac
 import json
 import logging
 import os
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,24 +11,38 @@ from pathlib import Path
 from config import cfg
 
 PAGE = Path(__file__).with_name("dashboard.html")
-_wrong = []
+_wrong = []             # (time, address) of recent wrong PINs
+_guard = threading.Lock()
 
 
-def control(worker, req):
-    """Apply one dashboard button. Returns (HTTP status, message)."""
-    action = req.get("action")
-    if action == "shadow":                      # always allowed, never needs the PIN
-        worker.store.set("mode", "shadow")
-        return 200, "New signals are Shadow only. Real positions already open are still managed."
+def pin_problem(given, who):
+    """(status, text) when the PIN is refused, else None. Wrong guesses are limited."""
     pin = os.getenv("ADMIN_PIN", "").strip()
     if not pin:
         return 403, "Set ADMIN_PIN in the settings first"
-    _wrong[:] = [w for w in _wrong if time.time() - w < 300]
-    if len(_wrong) >= 5:
-        return 429, "Too many wrong PINs. Try again in 5 minutes"
-    if not hmac.compare_digest(str(req.get("pin", "")).encode(), pin.encode()):
-        _wrong.append(time.time())
-        return 403, "Wrong PIN"
+    with _guard:
+        now = time.time()
+        _wrong[:] = [w for w in _wrong if now - w[0] < 3600]
+        # Per address, so that a stranger's guesses do not lock the owner out at once.
+        if sum(a == who and now - t < 300 for t, a in _wrong) >= 5:
+            return 429, "Too many wrong PINs. Try again in 5 minutes"
+        if len(_wrong) >= 30:
+            return 429, "Too many wrong PINs. Try again within an hour"
+        if not hmac.compare_digest(str(given).encode(), pin.encode()):
+            _wrong.append((now, who))
+            return 403, "Wrong PIN"
+    return None
+
+
+def control(worker, req, who=""):
+    """Apply one dashboard button. Returns (HTTP status, message)."""
+    action = req.get("action")
+    no = pin_problem(req.get("pin", ""), who)
+    if no:
+        return no
+    if action == "shadow":
+        worker.store.set("mode", "shadow")
+        return 200, "New signals are Shadow only. Real positions already open are still managed."
     if action == "real":
         if cfg.CAPITAL_PER_TRADE <= 0:
             return 400, "Set CAPITAL_PER_TRADE in the settings first"
@@ -44,21 +58,6 @@ def control(worker, req):
     return 400, "Unknown action"
 
 
-def refused(header):
-    """(status, text) when this visitor may not see the page, else None."""
-    want = os.getenv("DASHBOARD_PASSWORD", "").strip()
-    if not want:
-        if cfg.HOST in ("127.0.0.1", "localhost"):
-            return None
-        return 503, "Set DASHBOARD_PASSWORD to open the dashboard"
-    try:
-        kind, _, code = (header or "").partition(" ")
-        given = base64.b64decode(code).partition(b":")[2] if kind.lower() == "basic" else b""
-    except ValueError:
-        given = b""
-    return None if hmac.compare_digest(given, want.encode()) else (401, "Password needed")
-
-
 def serve(worker):
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, body, kind="application/json"):
@@ -69,24 +68,9 @@ def serve(worker):
             self.end_headers()
             self.wfile.write(body)
 
-        def blocked(self):
-            no = refused(self.headers.get("Authorization"))
-            if no:
-                body = no[1].encode()
-                self.send_response(no[0])
-                if no[0] == 401:
-                    self.send_header("WWW-Authenticate", 'Basic realm="Scanner", charset="UTF-8"')
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            return bool(no)
-
         def do_GET(self):
             if self.path == "/health":
                 return self.reply(200, b'{"ok": true}')
-            if self.blocked():
-                return
             if self.path == "/":
                 self.reply(200, PAGE.read_bytes(), "text/html")
             elif self.path == "/api/state":
@@ -95,15 +79,13 @@ def serve(worker):
                 self.reply(404, b"{}")
 
         def do_POST(self):
-            if self.blocked():
-                return
             size = int(self.headers.get("Content-Length") or 0)
             if (self.path != "/api/control" or size > 1000
                     or self.headers.get("Content-Type", "").split(";")[0] != "application/json"):
                 return self.reply(400, b"{}")
             try:
                 req = json.loads(self.rfile.read(size))
-                code, msg = control(worker, req)
+                code, msg = control(worker, req, self.headers.get("X-Real-IP") or self.client_address[0])
             except (ValueError, AttributeError):
                 code, msg = 400, "Bad request"
             self.reply(code, json.dumps({"message": msg}).encode())
