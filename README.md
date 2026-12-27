@@ -26,9 +26,13 @@ The service builds from the `Dockerfile` on every push to `main`. In its Variabl
 | Variable | Value |
 |---|---|
 | `DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET` | your Dhan login |
+| `TOKEN_SHARE_URL`, `TOKEN_SHARE_SECRET` | instead of the PIN and TOTP secret, when another bot shares its login |
 | `ADMIN_PIN` | a long PIN for the kill switch and the Shadow / Real switch |
 | `CAPITAL_PER_TRADE`, `ORDER_PROXY` | only for real orders, see below |
 | `HOST`, `PORT` | `0.0.0.0` and `8000` |
+
+A new Dhan login cancels the previous one, so bots on one Dhan account must share a login. With
+`TOKEN_SHARE_URL` set, the scanner takes its token from the bot at that address and never logs in itself.
 
 The dashboard has no login: anyone with the link can see it. The buttons need `ADMIN_PIN`.
 
