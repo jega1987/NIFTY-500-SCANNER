@@ -5,6 +5,8 @@ python run.py replay 2026-12-24    signals the rules would have given on a past 
 """
 import csv
 import logging
+import os
+import subprocess
 import sys
 import threading
 from datetime import datetime, timedelta
@@ -21,12 +23,20 @@ from store import Store
 from worker import Worker
 
 
+def start_backtest():
+    """The one-year backtest, in its own process. It does nothing once it has finished."""
+    if os.getenv("RAILWAY_ENVIRONMENT"):
+        subprocess.Popen([sys.executable, str(Path(__file__).with_name("backtest.py"))],
+                         env={**os.environ, "DATA_CALLS_PER_SEC": "2.5"})
+
+
 def live():
     from feed import Feed
     from web import serve
     worker = Worker(Dhan(), Store(str(Path(cfg.DATA_DIR) / "scanner.db")))
     threading.Thread(target=worker.run, daemon=True).start()
     threading.Thread(target=Feed(worker).run, daemon=True).start()
+    start_backtest()
     serve(worker)
 
 
@@ -135,13 +145,13 @@ def replay(day, dhan=None, members=None, out=print):
     return kept
 
 
-def follow(t, df, later, sessions):
+def follow(t, df, later, sessions, trail=rules.trail):
     for b in later.itertuples():
         end = b.timestamp + pd.Timedelta(minutes=5)
         held = sum(1 for d in sessions if d.isoformat() > t["opened"][:10] and d <= end.date())
         trend = None
         if (end - end.normalize() - pd.Timedelta(hours=9, minutes=15)) % pd.Timedelta(minutes=15) == pd.Timedelta(0):
-            trend = rules.trail(closed_by(df, end).tail(cfg.CHECK_BARS).reset_index(drop=True))
+            trend = trail(closed_by(df, end).tail(cfg.CHECK_BARS).reset_index(drop=True))
         if b.open <= t["stop"]:
             rules.close(t, b.open, "Gap through the stop", end)
         elif b.low <= t["stop"]:

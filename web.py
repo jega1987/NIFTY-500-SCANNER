@@ -79,6 +79,9 @@ def serve(worker):
                 self.reply(200, json.dumps(worker.ticks()).encode())
             elif self.path == "/api/pnl":
                 self.reply(200, json.dumps(worker.pnl()).encode())
+            elif self.path == "/api/backtest":
+                done = Path(cfg.DATA_DIR) / "backtest.jsonl"
+                self.reply(200, done.read_bytes() if done.exists() else b"", "text/plain")
             else:
                 self.reply(404, b"{}")
 

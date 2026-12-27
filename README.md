@@ -77,6 +77,13 @@ Watch the Orders column: `UNPROTECTED` or `CHECK DHAN` needs you to look at Dhan
 Switching back to Shadow stops new real orders; open real positions are still managed. The kill
 switch closes every open trade and stops new signals.
 
+## One-year backtest
+
+On Railway the scanner runs `backtest.py` once, in its own low-priority process: the same rules on a year of
+Dhan's 5-minute candles for every stock. It uses the scanner's saved token, pauses from 08:15 to 15:45 on
+weekdays, and does nothing once it has finished. Results are at `/api/backtest`, one line per stock. Delete
+`data/backtest.jsonl` and restart to run it again.
+
 ## Tests
 
 `pip install pytest`, then `python -m pytest tests`
