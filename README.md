@@ -1,2 +1,75 @@
+[README.md](https://github.com/user-attachments/files/36894583/README.md)
 # NIFTY-500-SCANNER
 NIFTY 500 SCANNER
+# Nifty 500 squeeze scanner
+
+The One Hour momentum squeeze strategy from the F&O scanner, on every Nifty 500
+stock, with Dhan for login, data and orders. Buy signals only.
+
+## Start it
+
+You need Python 3.11 or newer, and Dhan's Data API subscription.
+
+1. Copy `.env.example` to `.env` and fill in `DHAN_CLIENT_ID`, `DHAN_PIN` and `DHAN_TOTP_SECRET`.
+   The TOTP secret is the setup key Dhan shows when you turn on TOTP, not the 6-digit code.
+2. `pip install -r requirements.txt`
+3. `python run.py check` tests the login, the stock list and the data.
+4. `python run.py replay 2026-12-24` shows the signals of a past day.
+5. `python run.py` starts the scanner. Open http://127.0.0.1:8000
+
+Leave it running. It loads data at 08:45 and scans from 09:20 to 15:15 IST on trading days.
+
+## Railway
+
+The service builds from the `Dockerfile` on every push to `main`. In its Variables tab set:
+
+| Variable | Value |
+|---|---|
+| `DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET` | your Dhan login |
+| `DASHBOARD_PASSWORD` | a long password for the page; the browser accepts any user name |
+| `ADMIN_PIN`, `CAPITAL_PER_TRADE`, `ORDER_PROXY` | only for real orders, see below |
+| `HOST`, `PORT` | `0.0.0.0` and `8000` |
+
+A volume at `/app/data` keeps the trade history. Do not push or change variables between 09:15 and
+15:30: each deploy restarts the scanner, and it needs a few minutes to load its candles again.
+
+## What differs from the F&O scanner
+
+| | F&O scanner | Here |
+|---|---|---|
+| Stocks | up to 200 F&O stocks above Rs 200, and 3 indices | all Nifty 500 stocks |
+| Direction | CALL and PUT | buy only |
+| Traded | 1 lot of an option | shares, `CAPITAL_PER_TRADE` rupees each |
+| Open interest | scored 0.5 | scored 0.5, never fetched |
+| Data | Kite | Dhan |
+
+The squeeze, breakout, score, gap, late-entry, sector and VIX rules are the same. `filters.py` and
+`indicators.py` are unchanged copies. All settings are in `config.py`, and an `.env` line with the
+same name overrides one.
+
+The strategy document and the F&O code disagree on two exits. This scanner follows the document:
+the Supertrend trail uses 15-minute candles (`TRAIL_TIMEFRAME=60m` gives the code's version) and
+trades are held for at most 2 trading days (the code sets no limit on One Hour trades).
+
+## Shadow and Real
+
+It starts on Shadow: signals are tracked at live prices and nothing is sent to Dhan.
+Before you switch to Real:
+
+- Set `ADMIN_PIN` and `CAPITAL_PER_TRADE`.
+- Register a static IP with Dhan. If this machine has none, set `ORDER_PROXY` to a proxy that does.
+- Activate DDPI at Dhan. Without it, selling shares held overnight can need a T-PIN by hand.
+- Start with a small `CAPITAL_PER_TRADE`. The order code is tested against a simulated
+  exchange only, never against Dhan.
+
+A real trade is a delivery (CNC) limit buy, then a stop-loss order at Dhan that moves up with the
+trade; T1 and T2 sell 50% and 30%. Limits: 5 open positions, no new buys after a Rs 5,000 loss in a
+day. Do not trade the same stock by hand in this account while a real trade is open.
+Watch the Orders column: `UNPROTECTED` or `CHECK DHAN` needs you to look at Dhan at once.
+
+Switching back to Shadow stops new real orders; open real positions are still managed. The kill
+switch closes every open trade and stops new signals.
+
+## Tests
+
+`pip install pytest`, then `python -m pytest tests`
