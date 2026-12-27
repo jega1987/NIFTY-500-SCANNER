@@ -5,6 +5,10 @@ Login, in order: DHAN_ACCESS_TOKEN if it still works, the token saved in
 data/token.json, then a new one from DHAN_CLIENT_ID + DHAN_PIN + DHAN_TOTP_SECRET.
 Tokens last up to 24 hours, so only PIN + TOTP runs unattended from day to day.
 
+A new login cancels the account's previous token. When another bot uses the same
+account, set TOKEN_SHARE_URL and TOKEN_SHARE_SECRET: the token then comes only
+from that bot, and this scanner never logs in itself.
+
 Dhan accepts order requests only from a static IP registered with it. When this
 machine does not have one, set ORDER_PROXY to a proxy that does; candles and
 prices never use it.
@@ -96,6 +100,8 @@ class Dhan:
     def login(self):
         if not self.client_id:
             raise DhanError("DHAN_CLIENT_ID is not set")
+        if os.getenv("TOKEN_SHARE_URL", "").strip():
+            return self._borrow()
         for token in (os.getenv("DHAN_ACCESS_TOKEN", "").strip(), self._saved()):
             if token and self._works(token):
                 return
@@ -119,6 +125,30 @@ class Dhan:
             raise DhanError(f"Dhan login failed: {why or r.status_code}", "login")
         if not self._works(token):
             raise DhanError("Dhan rejected the new token", "login")
+        self._save(token)
+
+    def _borrow(self):
+        """Use the token of the bot that owns the login; ask it to check its token if Dhan rejects it."""
+        url = os.getenv("TOKEN_SHARE_URL").strip()
+        why = "Dhan rejected its token"
+        for fresh in ({}, {"fresh": "1"}):
+            try:
+                r = self.http.get(url, params=fresh, timeout=60, headers={
+                    "X-Token-Secret": os.getenv("TOKEN_SHARE_SECRET", "").strip()})
+                body = r.json()
+            except (httpx.HTTPError, ValueError) as exc:
+                why = type(exc).__name__
+                continue
+            token = body.get("token") if isinstance(body, dict) else None
+            if not token:
+                why = f"HTTP {r.status_code}"
+            elif str(body.get("client_id")) != self.client_id:
+                raise DhanError("The shared Dhan token belongs to another client ID", "share")
+            elif self._works(token):
+                return self._save(token)
+        raise DhanError(f"No Dhan token from the bot that shares it ({why})", "share")
+
+    def _save(self, token):
         self.token_file.parent.mkdir(parents=True, exist_ok=True)
         self.token_file.touch(mode=0o600)
         self.token_file.write_text(json.dumps({"client": self.client_id, "token": token}))

@@ -2,7 +2,7 @@
 One year of the live rules on every Nifty 500 stock, run beside the scanner.
 
 run.py starts it once on Railway. It reuses the scanner's saved Dhan token and
-never logs in itself, works only outside market hours, and pauses from 08:15 to
+never makes a new login, works only outside market hours, and pauses from 08:15 to
 15:45 on weekdays. Each stock is one line in data/backtest.jsonl (served at
 /api/backtest), so a restart continues where it stopped.
 
@@ -15,6 +15,7 @@ import logging
 import os
 import sys
 import time
+import warnings
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -147,6 +148,11 @@ def wait_for_quiet(d):
             token = d._saved()
             if token and d._works(token):
                 return
+            if os.getenv("TOKEN_SHARE_URL", "").strip():        # borrowing never cancels a token
+                try:
+                    return d.login()
+                except DhanError as exc:
+                    log.warning("%s", exc)
         time.sleep(60)
 
 
@@ -224,6 +230,7 @@ def run(d):
 
 
 if __name__ == "__main__":
+    warnings.filterwarnings("ignore", category=DeprecationWarning)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
     if hasattr(os, "nice"):
         os.nice(19)                         # the scanner always goes first
