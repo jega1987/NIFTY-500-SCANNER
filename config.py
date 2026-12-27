@@ -66,6 +66,7 @@ DEFAULTS = dict(
     # --- running ----------------------------------------------------------
     SCAN_DELAY_SEC=3, PRICE_POLL_SEC=10, HISTORY_DAYS=30,
     DATA_CALLS_PER_SEC=3.5,         # Dhan allows 5
+    READY_CHECKS=60,                # nearest breakouts whose checks are refreshed after each scan
     FIRST_SCAN="09:20", LAST_SCAN="15:15", PREMARKET="08:45",
     DATA_DIR=str(BASE / "data"),
     HOST="0.0.0.0" if os.getenv("RAILWAY_ENVIRONMENT") else "127.0.0.1", PORT=8000,

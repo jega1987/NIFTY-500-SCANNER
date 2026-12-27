@@ -2,61 +2,135 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Nifty 500 squeeze scanner</title>
 <style>
-:root{color-scheme:light dark;--bg:#f6f7f8;--card:#fff;--ink:#182026;--dim:#5d6972;--line:#dfe3e6;--up:#0a7a45;--down:#b3261e;--warn:#8a5300;--accent:#1f5fa8}
-@media(prefers-color-scheme:dark){:root{--bg:#12161a;--card:#1b2126;--ink:#e6eaed;--dim:#9aa6af;--line:#2d353c;--up:#4cc38a;--down:#ff8a80;--warn:#f0b35a;--accent:#7db4f0}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
-main,header{max-width:1240px;margin:0 auto;padding:0 20px}header{padding-top:20px;display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center}
-h1{font-size:20px;margin:0}h2{font-size:16px;margin:28px 0 8px}.dim{color:var(--dim)}.grow{flex:1}
-.mode{font-weight:650;padding:4px 12px;border-radius:6px;border:1px solid var(--line);background:var(--card)}
-.mode.real{background:var(--down);color:#fff;border-color:var(--down)}@media(prefers-color-scheme:dark){.mode.real{color:#12161a}}
-button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 12px;cursor:pointer}
-button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button.stop{color:var(--down)}
-#line{padding-top:8px}#error{color:var(--down)}.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:8px 12px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}
-th{font-weight:550;color:var(--dim);font-size:13px;border-top:0}.l{text-align:left}td.why{white-space:normal;min-width:220px}td b{font-weight:650}
-.up{color:var(--up)}.down{color:var(--down)}.warn{color:var(--warn)}.empty{padding:18px;color:var(--dim)}
-dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);max-width:380px}dialog p{margin:0 0 12px}
-input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%;margin-bottom:12px}
-.row{display:flex;gap:8px;justify-content:flex-end}footer{padding:24px 0;color:var(--dim);font-size:13px}
+:root{color-scheme:light dark;--bg:#f3f5f8;--card:#fff;--ink:#171c22;--dim:#5b6570;--line:#dde2e8;--soft:#eef1f5;--up:#0a7a45;--upbg:#e2f4ea;--down:#b3261e;--downbg:#fbe7e5;--warn:#8a5300;--accent:#257de0;--head:#0f2744;--headink:#fff;--headdim:#b4c4d8}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1216;--card:#171d23;--ink:#e6eaed;--dim:#9aa6af;--line:#2a323a;--soft:#1f262d;--up:#4cc38a;--upbg:#14352a;--down:#ff8a80;--downbg:#3d2022;--warn:#f0b35a;--accent:#338ced;--head:#101c2c;--headdim:#9fb0c5}}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+.in{max-width:1280px;margin:0 auto;padding:0 20px}header{background:var(--head);color:var(--headink);padding:16px 0 0}
+.top{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center}h1{font-size:20px;margin:0;font-weight:650}h2{font-size:17px;margin:28px 0 4px}.dim{color:var(--dim)}.grow{flex:1}.note{margin:0 0 10px;color:var(--dim);font-size:14px}
+.mode{font-weight:650;font-size:13px;padding:3px 10px;border-radius:99px;border:1px solid var(--headdim)}.mode.real{background:#b3261e;border-color:#b3261e;color:#fff}
+button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 14px;cursor:pointer}button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button.stop{color:var(--down);font-weight:600}
+.tape{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 32px;padding:18px 0 14px}.tape .k{color:var(--headdim);font-size:13px}.tape .v{font-size:28px;font-weight:650;line-height:1.2;border-radius:6px;margin:0 -6px;padding:0 6px;width:fit-content}.tape .small{font-size:18px;line-height:1.85}
+.tape .s{font-size:14px;color:var(--headdim)}.tape .gu{color:#5fd39c}.tape .gd{color:#ff9d94}.v.fu{animation:fu .9s}.v.fd{animation:fd .9s}@keyframes fu{0%{background:#1d7a4f}}@keyframes fd{0%{background:#a3372f}}@media(prefers-reduced-motion:reduce){.v{animation:none!important}}
+nav{display:flex;gap:4px}nav button{background:none;border:0;border-radius:8px 8px 0 0;color:var(--headdim);padding:10px 18px;font-weight:600}nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
+#line{padding-top:14px;color:var(--dim);font-size:14px}#error{color:var(--down)}.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:9px 12px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}tbody tr:hover{background:var(--soft)}
+th{font-weight:550;color:var(--dim);font-size:13px;border-top:0}.l{text-align:left}td.why{white-space:normal;min-width:200px}td b{font-weight:650}
+.up{color:var(--up)}.down{color:var(--down)}.warn{color:var(--warn)}.empty{padding:20px;color:var(--dim)}
+.chip{display:inline-block;padding:2px 8px;border-radius:6px;font-size:13px;font-weight:600;background:var(--soft);color:var(--dim)}.chip.ok{background:var(--upbg);color:var(--up)}.chip.no{background:var(--downbg);color:var(--down)}
+.tiles{display:grid;grid-template-columns:2fr repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}.tile,.chart{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}.tile .k{color:var(--dim);font-size:14px}.tile .v{font-size:24px;font-weight:650}.tile .s{font-size:13px;color:var(--dim)}.tile.hero .v{font-size:44px;line-height:1.15}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding-top:18px}.seg{display:flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}.seg button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.bar label{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:14px}.bar input{width:120px;margin:0}
+.chart{position:relative}.chart h3{margin:0 0 8px;font-size:15px}.chart svg{display:block;width:100%;height:220px;touch-action:pan-y}.chart text{fill:var(--dim);font-size:12px}#tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--card);border-radius:6px;padding:6px 10px;font-size:13px;white-space:nowrap}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);max-width:380px}dialog p{margin:0 0 12px}
+input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);width:100%;margin-bottom:12px}
+.row{display:flex;gap:8px;justify-content:flex-end}footer{padding:24px 0;color:var(--dim);font-size:13px}[hidden]{display:none!important}
+@media(max-width:760px){.in{padding:0 14px}.tape{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}.tape .v{font-size:22px}.tape .small{font-size:16px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile.hero,.tile:last-child{grid-column:1/-1}
+ .grow{display:none}h1{width:100%}thead{display:none}tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 14px;padding:12px;border-top:1px solid var(--line)}tbody tr:first-child{border-top:0}td{border:0;padding:2px 0;text-align:left;white-space:normal}td::before{content:attr(data-l);display:block;color:var(--dim);font-size:12px}td.name,td.why{grid-column:1/-1}td.name{font-size:17px}td.name::before{display:none}td:empty{display:none}}
 </style></head><body>
-<header><h1>Nifty 500 squeeze scanner</h1><span id="mode" class="mode">Shadow</span><span class="grow"></span>
-<button id="switch"></button><button id="kill" class="stop"></button></header>
-<main><div id="line" class="dim">Loading</div><div id="error" role="alert"></div>
-<h2>Signals</h2><div class="wrap" id="signals"></div>
-<h2>Ready to break out <span class="dim" id="readyn"></span></h2><div class="wrap" id="ready"></div><p><button id="more" hidden></button></p>
-<h2>Breakouts not taken today</h2><div class="wrap" id="skipped"></div>
-<footer>Results are in R: 1R is the distance from entry to the first stop. Ready to break out is a watchlist, not a buy list.</footer></main>
+<header><div class="in"><div class="top"><h1>Nifty 500 squeeze scanner</h1><span id="mode" class="mode">Shadow</span><span class="grow"></span>
+<button id="switch">Switch to Real</button><button id="kill" class="stop">Kill switch</button></div>
+<div class="tape" id="tape"></div>
+<nav role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="scanner">Scanner</button><button role="tab" id="t2" aria-selected="false" aria-controls="pnl">P&amp;L</button></nav></div></header>
+<main class="in"><div id="line">Loading</div><div id="error" role="alert"></div>
+<section id="scanner" role="tabpanel" aria-labelledby="t1">
+<h2>Signals</h2><p class="note">Results are in R: 1R is the distance from entry to the first stop. Older trades are in the P&amp;L tab.</p><div class="wrap" id="signals"></div>
+<h2>Ready to break out <span class="dim" id="readyn"></span></h2><p class="note" id="readynote"></p><div class="wrap" id="ready"></div><p><button id="more" hidden></button></p>
+<h2>Breakouts not taken today</h2><p class="note">Why each upside breakout was passed over.</p><div class="wrap" id="skipped"></div></section>
+<section id="pnl" role="tabpanel" aria-labelledby="t2" hidden>
+<div class="bar"><div class="seg" id="modes" role="group" aria-label="Orders"></div><div class="seg" id="spans" role="group" aria-label="Period"></div>
+<label id="amtl" for="amt">Rupees per trade <input id="amt" type="number" min="1000" step="1000" inputmode="numeric"></label></div>
+<div class="tiles" id="tiles"></div><div class="chart" id="chart"><h3>Total closed P&amp;L by day</h3><svg id="svg" role="img" aria-label="Total closed P&amp;L by day; the table below has every trade"></svg><div id="tip" hidden></div></div>
+<h2>Trades</h2><p class="note" id="pnlnote"></p><div class="wrap" id="book"></div></section>
+<footer>Ready to break out is a watchlist, not a buy list. Times are IST.</footer></main>
 <dialog id="ask"><form method="dialog"><p id="askText"></p><input id="pin" type="password" inputmode="numeric" autocomplete="off" aria-label="Admin PIN" placeholder="Admin PIN">
 <p id="askError" class="down" role="alert"></p><div class="row"><button value="no" type="button" id="no">Cancel</button><button id="yes">Confirm</button></div></form></dialog>
 <script>
-const $=id=>document.getElementById(id);let S=null,all=false,act=null;
+const $=id=>document.getElementById(id);let S=null,T=[],P=null,all=false,act=null,tab="scanner",book="shadow",span="month";
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
 const n=v=>v==null?"":Number(v).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
-const when=s=>{const d=s.slice(0,10),t=s.slice(11,16);return d===S.now.slice(0,10)?t:d.slice(8)+"/"+d.slice(5,7)+" "+t};
-function table(box,heads,rows,empty){box.textContent="";if(!rows.length){const e=document.createElement("div");e.className="empty";e.textContent=empty;box.append(e);return}
- const t=document.createElement("table"),h=t.createTHead().insertRow();heads.forEach(([x,c])=>{const e=document.createElement("th");e.scope="col";e.textContent=x;e.className=c||"";h.append(e)});
- const b=t.createTBody();rows.forEach(r=>{const tr=b.insertRow();r.forEach((v,i)=>{const td=tr.insertCell(),[x,c]=Array.isArray(v)?v:[v,""];td.className=((heads[i][1]||"")+" "+(c||"")).trim();
-  if(i===1&&heads[1][0]==="Stock"){const e=document.createElement("b");e.textContent=x;td.append(e)}else td.textContent=x??""})});box.append(t)}
-function draw(){const s=S.status,real=S.mode==="real",sc=s.scan;
+const sign=(v,f)=>(v>0?"+":v<0?"−":"")+f(Math.abs(v)),tone=v=>v>0?"up":v<0?"down":"";
+const rs=v=>sign(v,x=>"₹"+Math.round(x).toLocaleString("en-IN")),pct=v=>sign(v,x=>x.toFixed(2)+"%"),inR=v=>sign(v,x=>x.toFixed(2)+"R");
+const when=s=>{const d=s.slice(0,10),t=s.slice(11,16);return S&&d===S.now.slice(0,10)?t:d.slice(8)+"/"+d.slice(5,7)+" "+t};
+const chip=(ok,text)=>el("span","chip "+(ok==null?"":ok?"ok":"no"),(ok==null?"":ok?"✓ ":"✗ ")+text);
+// A cell is text, [text, class], or an element. "Stock" is the row's name.
+function table(box,heads,rows,empty){box.textContent="";if(!rows.length){box.append(el("div","empty",empty));return}
+ const t=el("table"),h=t.createTHead().insertRow();heads.forEach(([x,c])=>{const e=el("th",c||"",x);e.scope="col";h.append(e)});
+ const b=t.createTBody();rows.forEach(r=>{const tr=b.insertRow();r.forEach((v,i)=>{const td=tr.insertCell(),[x,c]=Array.isArray(v)?v:[v,""],name=heads[i][0]==="Stock";
+  td.className=[heads[i][1],c,name?"name":""].filter(Boolean).join(" ");td.dataset.l=heads[i][0];if(x instanceof Node)td.append(x);else if(name)td.append(el("b","",x));else td.textContent=x??""})});box.append(t)}
+
+function tape(){const box=$("tape");while(box.children.length<4){const d=el("div");d.append(el("div","k"),el("div","v"),el("div","s"));box.append(d)}
+ [0,1].forEach(i=>{const t=T[i],[k,v,s]=box.children[i].children;k.textContent=(t?t.name:["Nifty 50","Bank Nifty"][i])+(t&&t.at?t.live?" · live":" · "+t.at.slice(11,16):"");
+  if(!t||t.price==null){v.textContent="–";s.textContent="No price yet";return}
+  const text=n(t.price),old=v.dataset.p;if(old&&+old!==t.price){v.classList.remove("fu","fd");void v.offsetWidth;v.classList.add(t.price>+old?"fu":"fd")}v.dataset.p=t.price;v.textContent=text;
+  s.textContent="";if(t.prev){const c=t.price-t.prev;s.append(el("span",c>0?"gu":c<0?"gd":"",`${c>0?"▲":c<0?"▼":""} ${sign(c,n)} (${pct(c/t.prev*100)})`))}
+  if(t.move&&t.live)s.append(el("span","",` · last tick ${sign(t.move,n)}`))});
+ if(!S)return;const st=S.status,sc=st.scan,put=(i,a,b,c)=>{const[k,v,s]=box.children[i].children;v.className="v small";k.textContent=a;v.textContent=b;s.textContent=c};
+ put(2,"India VIX",st.vix==null?"–":Math.round(st.vix)+"th percentile","Rank over 120 sessions");
+ put(3,"Last scan",sc?st.last_scan.slice(11,16):"Not yet",sc?`${sc.coils} in a squeeze, ${sc.above} above the box, ${sc.passed} passed`:"First scan at 09:20 on a trading day")}
+
+function checks(r){const c=r.checks,N=S.need;return[chip(null,"Waiting"),chip(r.bars>=N.bars,r.bars+"h"),c&&c.volume!=null?chip(c.volume_ok,c.volume.toFixed(2)+"x"):["–","dim"],c?chip(c.adx_ok,c.adx.toFixed(1)):["–","dim"],c?chip(c.score_ok,c.score.toFixed(2)):["–","dim"]]}
+function sector(r){if(!r.sector)return["No sector index","dim"];const d=el("span"),name=r.sector.replace(/^NIFTY /,"");d.append(chip(r.bias==null?null:r.bias>0?true:r.bias<0?false:null,r.bias==null?"No data":r.bias>0?"Up":r.bias<0?"Down":"Mixed"),` ${name} `);if(r.change!=null)d.append(el("span",tone(r.change),pct(r.change)));return d}
+function draw(){const s=S.status,real=S.mode==="real",N=S.need;
  $("mode").textContent=real?"REAL ORDERS":"Shadow";$("mode").className="mode"+(real?" real":"");
  $("switch").textContent=real?"Switch to Shadow":"Switch to Real";$("kill").textContent=S.paused?"Resume signals":"Kill switch";
- $("line").textContent=[S.paused?"Signals paused":s.state,s.count?s.count+" stocks":"",sc?`last scan ${s.last_scan.slice(11,16)}: ${sc.coils} in a squeeze, ${sc.above} above the box, ${sc.passed} passed (${sc.secs}s)`:"",
-  s.vix!=null?`India VIX percentile ${Math.round(s.vix)}`:"",s.unmapped.length?`not found at Dhan: ${s.unmapped.join(", ")}`:"",s.no_data.length?`no candles: ${s.no_data.join(", ")}`:""].filter(Boolean).join(" · ");
- $("error").textContent=s.error||"";
+ $("line").textContent=[S.paused?"Signals paused":s.state,s.count?s.count+" stocks":"",s.unmapped.length?`not found at Dhan: ${s.unmapped.join(", ")}`:"",s.no_data.length?`no candles: ${s.no_data.join(", ")}`:""].filter(Boolean).join(" · ");
+ $("error").textContent=s.error||"";tape();
  const st={OPEN:"Open",RUNNING:"T1 done"};
- table($("signals"),[["Time","l"],["Stock","l"],["Entry"],["Price now"],["Stop"],["T1"],["T2"],["T3"],["Score"],["Result"],["Status","l"],["Orders","l why"]],
-  S.trades.map(t=>[when(t.opened),t.symbol,n(t.entry),n(t.exit??t.ltp),n(t.stop),n(t.tp1),n(t.tp2),n(t.tp3),t.score.toFixed(2),[(t.r>0?"+":"")+t.r.toFixed(2)+"R",t.r>0?"up":t.r<0?"down":""],
-   st[t.status]||t.exit_reason,t.live?[t.live.note,/CHECK|REJECTED|UNPROTECTED/.test(t.live.note)?"down":""]:["Shadow","dim"]]),"No signals yet.");
+ table($("signals"),[["Stock","l"],["Time","l"],["Entry"],["Price now"],["Stop"],["T1"],["T2"],["T3"],["Score"],["Result"],["Status","l"],["Orders","l why"]],
+  S.trades.filter(t=>t.status!=="CLOSED"||(t.live&&!t.live.done)||t.opened.slice(0,10)===S.now.slice(0,10)).map(t=>[t.symbol,when(t.opened),n(t.entry),n(t.exit??t.ltp),n(t.stop),n(t.tp1),n(t.tp2),n(t.tp3),t.score.toFixed(2),[inR(t.r),tone(t.r)],
+   st[t.status]||t.exit_reason,t.live?[t.live.note,/CHECK|REJECTED|UNPROTECTED/.test(t.live.note)?"down":""]:["Shadow","dim"]]),"No signals today, and no open trades.");
  $("readyn").textContent=S.ready.length?`(${S.ready.length})`:"";
- table($("ready"),[["","l"],["Stock","l"],["Price"],["Breaks above"],["Distance"],["Box low"],["Hours in squeeze"],["Since","l"]],
-  (all?S.ready:S.ready.slice(0,15)).map(r=>[r.dist<.25?["Very close","up"]:r.dist<.5?["Close","warn"]:"",r.symbol,n(r.price),n(r.hi),r.dist.toFixed(2)+"%",n(r.lo),r.bars,when(r.since)]),"No stock is inside a qualifying 1-hour squeeze.");
- $("more").hidden=S.ready.length<=15;$("more").textContent=all?"Show 15":"Show all";
- table($("skipped"),[["Time","l"],["Stock","l"],["Score"],["Reason","l why"]],S.decisions.map(d=>[d.at.slice(11,16),d.symbol,d.score==null?"":d.score.toFixed(2),d.reason]),"Nothing rejected today.")}
-async function load(){try{const r=await fetch("/api/state",{cache:"no-store"});if(!r.ok)throw 0;S=await r.json();draw()}catch(e){$("error").textContent="The scanner is not answering. Prices on this page may be old."}}
+ const at=S.ready.map(r=>r.checks&&r.checks.at).filter(Boolean).sort().pop();
+ $("readynote").textContent=`Hard checks: direction needs a 5-minute close above the box, squeeze ${N.bars}h or more, volume ${N.volume}x or more, ADX above ${N.adx}. Volume usually passes only on the breakout candle. Score now is what it would score if it broke out now; it needs ${N.score}.`+(at?` Values from the candle that closed at ${when(at)}.`:"");
+ table($("ready"),[["Stock","l"],["Price"],["Breaks above"],["Distance"],["Direction","l"],["Squeeze","l"],["Volume","l"],["ADX","l"],["Score now","l"],["Sector","l"]],
+  (all?S.ready:S.ready.slice(0,15)).map(r=>[r.symbol,n(r.price),n(r.hi),[r.dist.toFixed(2)+"%",r.dist<.25?"up":r.dist<.5?"warn":""],...checks(r),sector(r)]),"No stock is inside a qualifying 1-hour squeeze.");
+ $("more").hidden=S.ready.length<=15;$("more").textContent=all?"Show 15":"Show all "+S.ready.length;
+ table($("skipped"),[["Stock","l"],["Time","l"],["Score"],["Reason","l why"]],S.decisions.map(d=>[d.symbol,d.at.slice(11,16),d.score==null?"":d.score.toFixed(2),d.reason]),"Nothing rejected today.")}
+
+const SPANS=[["today","Today"],["week","7 days"],["month","This month"],["all","All"]];
+function seg(id,items,now,pick){const b=$(id);b.textContent="";items.forEach(([k,x])=>{const e=el("button","",x);e.type="button";e.setAttribute("aria-pressed",k===now);e.onclick=()=>pick(k);b.append(e)})}
+function since(){const d=S.now.slice(0,10);if(span==="today")return d;if(span==="month")return d.slice(0,8)+"01";if(span==="week"){const x=new Date(d+"T00:00:00Z");x.setUTCDate(x.getUTCDate()-6);return x.toISOString().slice(0,10)}return""}
+const amount=()=>Math.max(0,+$("amt").value||0);
+// Real: rupees paid and received. Shadow: the trade's R on whole shares bought with the chosen amount.
+const money=t=>t.cash!=null?t.cash:t.r*(t.entry-t.sl)*Math.floor(amount()/t.entry);
+function drawPnl(){if(!P||!S)return;seg("modes",[["shadow","Shadow"],["real","Real"]],book,k=>{book=k;drawPnl()});seg("spans",SPANS,span,k=>{span=k;drawPnl()});$("amtl").hidden=book==="real";
+ const mine=P.trades.filter(t=>book==="real"?t.cash!=null&&t.bought>0:t.cash==null),shut=t=>t.status==="CLOSED"&&(t.cash==null||t.done),from=since();
+ const closed=mine.filter(t=>shut(t)&&(t.closed||t.opened).slice(0,10)>=from),open=mine.filter(t=>!shut(t));
+ const sum=(a,f)=>a.reduce((x,t)=>x+f(t),0),net=sum(closed,money),wins=closed.filter(t=>money(t)>0),losses=closed.filter(t=>money(t)<0),live=sum(open,money);
+ const tile=(k,v,s,c,hero)=>{const d=el("div","tile"+(hero?" hero":""));d.append(el("div","k",k),el("div","v "+(c||""),v),el("div","s",s));return d};
+ $("tiles").replaceChildren(tile("Closed P&L, "+SPANS.find(x=>x[0]===span)[1].toLowerCase(),rs(net),`${inR(sum(closed,t=>t.r))} from ${closed.length} closed trade${closed.length===1?"":"s"}`,tone(net),true),
+  tile("Open P&L now",rs(live),`${open.length} open`,tone(live)),tile("Win rate",closed.length?Math.round(wins.length/closed.length*100)+"%":"–",`${wins.length} won, ${losses.length} lost`),
+  tile("Average win",wins.length?rs(sum(wins,money)/wins.length):"–","Average loss "+(losses.length?rs(sum(losses,money)/losses.length):"–")));
+ $("pnlnote").textContent=book==="real"?"Rupees paid and received at Dhan, before charges and taxes.":"Shadow trades, no money used. Rupees assume the amount above in each trade, before charges and taxes.";
+ curve(closed);
+ table($("book"),[["Stock","l"],["Opened","l"],["Closed","l"],["Entry"],["Exit / now"],["Result"],["P&L"],["Reason","l why"]],[...open,...closed].map(t=>[t.symbol,when(t.opened),t.closed?when(t.closed):"Open",n(t.entry),n(t.exit??t.ltp),[inR(t.r),tone(t.r)],[rs(money(t)),tone(money(t))],t.exit_reason||""]),book==="real"?"No real trades in this period.":"No shadow trades in this period.")}
+let pts=[];
+function curve(closed){const days={};closed.forEach(t=>{const d=(t.closed||t.opened).slice(0,10);days[d]=(days[d]||0)+money(t)});let run=0;pts=Object.keys(days).sort().map(d=>({d,day:days[d],v:run+=days[d]}));
+ $("chart").hidden=pts.length<2;$("tip").hidden=true;if(pts.length<2)return;
+ const svg=$("svg"),W=svg.clientWidth||600,H=220,L=62,R=14,A=12,B=26,NS="http://www.w3.org/2000/svg";svg.setAttribute("viewBox",`0 0 ${W} ${H}`);svg.textContent="";
+ let lo=Math.min(0,...pts.map(p=>p.v)),hi=Math.max(0,...pts.map(p=>p.v));const raw=(hi-lo||1)/4,m=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].map(k=>k*m).find(k=>k>=raw);lo=Math.floor(lo/step)*step;hi=Math.ceil(hi/step)*step;
+ const y=v=>A+(hi-v)/(hi-lo)*(H-A-B),x=i=>L+i/(pts.length-1)*(W-L-R),add=(t,a,text)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(text!=null)e.textContent=text;svg.append(e);return e};
+ for(let v=lo;v<=hi+step/2;v+=step){add("line",{x1:L,x2:W-R,y1:y(v),y2:y(v),stroke:Math.abs(v)<step/2?"var(--dim)":"var(--line)"});add("text",{x:L-8,y:y(v)+4,"text-anchor":"end"},(v<0?"−":"")+new Intl.NumberFormat("en-IN",{notation:"compact",maximumFractionDigits:1}).format(Math.abs(v)))}
+ const lab=d=>d.slice(8)+"/"+d.slice(5,7);add("text",{x:L,y:H-6},lab(pts[0].d));add("text",{x:W-R,y:H-6,"text-anchor":"end"},lab(pts.at(-1).d));
+ const path=pts.map((p,i)=>(i?"L":"M")+x(i)+" "+y(p.v)).join("");add("path",{d:path+`L${x(pts.length-1)} ${y(0)}L${x(0)} ${y(0)}Z`,fill:"var(--accent)",opacity:.1});add("path",{d:path,fill:"none",stroke:"var(--accent)","stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round"});
+ const rule=add("line",{y1:A,y2:H-B,stroke:"var(--dim)",visibility:"hidden"}),dot=add("circle",{r:5,fill:"var(--accent)",stroke:"var(--card)","stroke-width":2,cx:x(pts.length-1),cy:y(pts.at(-1).v)});
+ svg.onpointermove=e=>{const b=svg.getBoundingClientRect(),i=Math.max(0,Math.min(pts.length-1,Math.round((e.clientX-b.left-L)/(W-L-R)*(pts.length-1)))),p=pts[i],t=$("tip");rule.setAttribute("x1",x(i));rule.setAttribute("x2",x(i));rule.setAttribute("visibility","visible");dot.setAttribute("cx",x(i));dot.setAttribute("cy",y(p.v));
+  t.textContent=`${lab(p.d)}: total ${rs(p.v)}, day ${rs(p.day)}`;t.hidden=false;t.style.top="44px";t.style.left=Math.max(8,Math.min(W-t.offsetWidth,x(i)+16-t.offsetWidth/2))+"px"};
+ svg.onpointerleave=()=>{rule.setAttribute("visibility","hidden");$("tip").hidden=true;dot.setAttribute("cx",x(pts.length-1));dot.setAttribute("cy",y(pts.at(-1).v))}}
+
+const get=async p=>{const r=await fetch(p,{cache:"no-store"});if(!r.ok)throw 0;return r.json()};
+async function load(){if(document.hidden)return;try{S=await get("/api/state");draw();if(tab==="pnl")await loadPnl()}catch(e){$("error").textContent="The scanner is not answering. Prices on this page may be old."}}
+async function loadPnl(){P=await get("/api/pnl");let a=null;try{a=localStorage.getItem("amount")}catch(e){}if(!$("amt").value)$("amt").value=a||P.capital||100000;if($("svg").matches(":hover"))return;drawPnl()}
+let busy=false;async function ticks(){if(busy||document.hidden)return;busy=true;try{T=await get("/api/ticks");tape()}catch(e){}busy=false}
+function show(k){tab=k;$("scanner").hidden=k!=="scanner";$("pnl").hidden=k!=="pnl";$("t1").setAttribute("aria-selected",k==="scanner");$("t2").setAttribute("aria-selected",k==="pnl");if(k==="pnl")loadPnl().catch(()=>{$("error").textContent="The P&L did not load. Trying again."})}
+$("t1").onclick=()=>show("scanner");$("t2").onclick=()=>show("pnl");$("amt").oninput=()=>{try{localStorage.setItem("amount",$("amt").value)}catch(e){}drawPnl()};
 async function send(action,pin){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin})});const m=(await r.json()).message;return[r.ok,m]}
 function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value="";$("ask").showModal()}
 $("switch").onclick=()=>{if(!S)return;S.mode==="real"?ask("shadow","Stop sending real buy orders for new signals? Open real positions are still managed."):ask("real",`Send real buy orders to Dhan for new signals, up to ₹${n(S.capital)} each?`)};
 $("kill").onclick=()=>{if(!S)return;S.paused?ask("resume","Resume taking new signals?"):ask("kill","Close every open trade now, real and shadow, and stop new signals?")};
 $("no").onclick=()=>$("ask").close();
 $("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value);if(ok){$("ask").close();load()}else $("askError").textContent=m};
-$("more").onclick=()=>{all=!all;draw()};load();setInterval(load,5000);
+$("more").onclick=()=>{all=!all;draw()};addEventListener("resize",()=>{if(tab==="pnl")drawPnl()});document.addEventListener("visibilitychange",()=>{load();ticks()});
+tape();load();ticks();setInterval(load,5000);setInterval(ticks,1000);
 </script></body></html>

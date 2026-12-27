@@ -75,6 +75,10 @@ def serve(worker):
                 self.reply(200, PAGE.read_bytes(), "text/html")
             elif self.path == "/api/state":
                 self.reply(200, json.dumps(worker.view(), default=str).encode())
+            elif self.path == "/api/ticks":
+                self.reply(200, json.dumps(worker.ticks()).encode())
+            elif self.path == "/api/pnl":
+                self.reply(200, json.dumps(worker.pnl()).encode())
             else:
                 self.reply(404, b"{}")
 

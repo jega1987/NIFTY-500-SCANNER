@@ -220,15 +220,21 @@ class Dhan:
         return (f.dropna(subset=COLS[1:5]).drop_duplicates("timestamp", keep="last")
                 .sort_values("timestamp").reset_index(drop=True))
 
-    def prices(self, sids):
-        """{security id: last price}, up to 1,000 stocks in one request."""
+    def prices(self, sids, indices=()):
+        """
+        {security id: last price}, up to 1,000 in one request. Indices share the
+        first request and are keyed ("IDX_I", id), because their ids repeat stock ids.
+        """
         out = {}
-        for i in range(0, len(sids), 1000):
-            d = self.call("POST", "/marketfeed/ltp", {"NSE_EQ": [int(s) for s in sids[i:i + 1000]]},
-                          lane="quote", retries=2)
-            for sid, row in ((d.get("data") or {}).get("NSE_EQ") or {}).items():
-                if float(row.get("last_price") or 0) > 0:
-                    out[str(sid)] = float(row["last_price"])
+        for i in range(0, max(len(sids), 1), 990):
+            ask = {"NSE_EQ": [int(s) for s in sids[i:i + 990]]} if sids else {}
+            if indices and i == 0:
+                ask["IDX_I"] = [int(s) for s in indices]
+            d = self.call("POST", "/marketfeed/ltp", ask, lane="quote", retries=2)
+            for segment, rows in (d.get("data") or {}).items():
+                for sid, row in (rows or {}).items():
+                    if float(row.get("last_price") or 0) > 0:
+                        out[str(sid) if segment == "NSE_EQ" else (segment, str(sid))] = float(row["last_price"])
         return out
 
     # ---------------------------------------------------------------- orders

@@ -316,8 +316,8 @@ class Market:
         f = self.frames[sid]
         return f[(f.timestamp >= start) & (f.timestamp <= min(end, self.clock()))].reset_index(drop=True)
 
-    def prices(self, sids):
-        out = {}
+    def prices(self, sids, indices=()):
+        out = {("IDX_I", s): 100.0 for s in indices}
         for s in sids:
             f = self.frames[s]
             out[s] = float(f[f.timestamp <= self.clock()].close.iloc[-1])
@@ -408,3 +408,86 @@ def test_dhan_parsing():
             "BSE,E,9,RELIANCE,x,A,5,x\nNSE,I,13,NIFTY,Nifty 50,X,,NIFTY\nNSE,I,21,INDIA VIX,India VIX,X,,x\n")
     stocks, idx = Dhan.parse_master(text)
     assert stocks == {"RELIANCE": ("2885", .1)} and idx["NIFTY"] == "13" and idx["INDIAVIX"] == "21"
+
+
+# ----------------------------------------------- the dashboard's extra numbers
+def test_feed_packets():
+    import struct
+    import feed
+    assert feed.parse(struct.pack("<BHBIfI", 2, 16, 0, 25, 51234.55, 1)) == ("tick", "25", 51234.55)
+    assert feed.parse(struct.pack("<BHBIH", 50, 10, 0, 0, 807))[:2] == ("closed", "the token has expired")
+    assert feed.parse(struct.pack("<BHBIfI", 6, 16, 0, 25, 1.0, 1)) is None and feed.parse(b"") is None
+
+
+def test_feed_ticks_reach_the_tape_and_never_log_the_token(caplog):
+    import struct
+    import feed
+    now = [datetime(2026, 12, 27, 21, 0)]       # a Sunday: one tick proves the feed, then it closes
+    w = Worker(type("D", (), {"token": "SECRET", "client_id": "7"})(), Store(":memory:"), clock=lambda: now[0])
+    w.tape = {"13": {"name": "Nifty 50", "closes": [(T0.date() - timedelta(days=3), 90.0)], "price": 100.0,
+                     "move": None, "at": None, "live": 0.0}}
+    w.sessions = [T0.date()]
+    sent = []
+
+    class Socket:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def send(self, m): sent.append(m)
+        def recv(self, timeout): return struct.pack("<BHBIfI", 2, 16, 0, 13, 101.5, 1)
+    f = feed.Feed(w, open_socket=lambda *a, **k: Socket())
+    f.listen(w.index_ids())
+    t = w.ticks()[0]
+    assert (t["price"], t["move"], t["prev"], t["live"]) == (101.5, 1.5, 90.0, True) and '"13"' in sent[0]
+    w.polled = ["13"]
+    w.poll_tape({("IDX_I", "13"): 99.0})        # an older polled price does not replace a live one
+    assert w.ticks()[0]["price"] == 101.5
+
+    class Stop(Exception):
+        pass
+
+    def stop(_s):
+        raise Stop
+    f = feed.Feed(w, open_socket=lambda url, **k: (_ for _ in ()).throw(OSError(url)), sleep=stop)
+    with pytest.raises(Stop):
+        f.run()
+    assert "OSError" in caplog.text and "SECRET" not in caplog.text
+
+
+def test_index_prices_do_not_mix_with_stock_ids(monkeypatch):
+    d = Dhan(http=object())
+    asked = []
+
+    def call(method, path, body=None, **k):
+        asked.append(body)
+        return {"data": {"NSE_EQ": {"25": {"last_price": 2500}}, "IDX_I": {"25": {"last_price": 51000}}}}
+    monkeypatch.setattr(d, "call", call)
+    assert d.prices(["25"], ["25"]) == {"25": 2500.0, ("IDX_I", "25"): 51000.0}
+    assert asked == [{"NSE_EQ": [25], "IDX_I": [25]}]
+
+
+def test_readiness_matches_the_scan_and_ready_rows_carry_it(monkeypatch):
+    days = pd.bdate_range("2026-12-07", "2026-12-28")
+    frames = {s: candles(days, 100, .002, i) for i, s in enumerate(["IDX", "AAA", "BBB"])}
+    box = {"hi": 120.0, "lo": 60.0, "bars": 8, "start": pd.Timestamp("2026-12-28 09:15"), "current": True}
+    monkeypatch.setattr(rules, "worth_checking", lambda b: False)
+    w, _, _ = run_day(monkeypatch, frames, datetime(2026, 12, 28, 8, 45), datetime(2026, 12, 28, 9, 30))
+    monkeypatch.setattr(rules, "coil_boxes", lambda d5, n: [box])
+    w.boxes = {"AAA": [box], "BBB": [box]}
+    w.plan_extras(datetime(2026, 12, 28, 9, 30))
+    while w.extras:
+        w.extra(w.clock())
+    rows = w.view()["ready"]
+    from indicators import adx
+    df = w.frames["AAA"].tail(cfg.CHECK_BARS).reset_index(drop=True)
+    row = next(r for r in rows if r["symbol"] == "AAA")
+    assert row["checks"]["adx"] == round(float(adx(df, 14).iloc[-1]), 1) and row["sector"] == "NIFTY IT"
+    assert row["checks"]["volume"] == round(df.volume.iloc[-1] / rules.opening_baseline(w.frames["AAA"]), 2)
+    assert row["bias"] in (-1, 0, 1) and row["change"] is not None
+
+
+def test_pnl_rows():
+    w = Worker(None, Store(":memory:"), clock=lambda: T0)
+    w.store.save(trade(status="CLOSED", closed=T0.isoformat(), r=1.2, mode="shadow"))
+    w.store.save(trade(mode="real", ltp=110.0, live={"done": False, "bought": 5, "held": 5, "cash": -500.0}))
+    real, shadow = w.pnl()["trades"]
+    assert real["cash"] == 50.0 and real["bought"] == 5 and shadow["r"] == 1.2 and "cash" not in shadow

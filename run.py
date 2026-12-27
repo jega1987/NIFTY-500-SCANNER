@@ -22,9 +22,11 @@ from worker import Worker
 
 
 def live():
+    from feed import Feed
     from web import serve
     worker = Worker(Dhan(), Store(str(Path(cfg.DATA_DIR) / "scanner.db")))
     threading.Thread(target=worker.run, daemon=True).start()
+    threading.Thread(target=Feed(worker).run, daemon=True).start()
     serve(worker)
 
 

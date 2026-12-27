@@ -139,6 +139,33 @@ def sector_bias(d5):
     return 1 if close > line and close > day_open else -1 if close < line and close < day_open else 0
 
 
+def day_change(d5):
+    """Percent change of an index's last close from the previous session's close."""
+    day = d5["timestamp"].dt.normalize()
+    before = d5[day < day.iloc[-1]] if len(d5) else d5
+    if before.empty:
+        return None
+    return round((float(d5["close"].iloc[-1]) / float(before["close"].iloc[-1]) - 1) * 100, 2)
+
+
+def readiness(d5, hi):
+    """
+    For the dashboard: how a stock still inside its box would do if it broke up
+    now. Volume and ADX are the last closed 5-minute bar's, measured as check() does.
+    """
+    df = d5.tail(cfg.CHECK_BARS).reset_index(drop=True)
+    # lo=0 makes readiness() judge the upside, the only side traded here.
+    r = FilterEngine(cfg).readiness(df, htf=resample(df, cfg.HTF_TIMEFRAME), hi=hi, lo=0.0)
+    if not r:
+        return None
+    base, volume = opening_baseline(d5), r["vol_ratio"]
+    if base:
+        volume = round(float(df["volume"].iloc[-1]) / base, 2)
+    return {"volume": volume, "volume_ok": volume is not None and volume >= cfg.VOLUME_MULT,
+            "adx": r["adx"], "adx_ok": bool(r["adx_ok"]), "score": r["score"], "score_ok": bool(r["score_ok"]),
+            "at": (df["timestamp"].iloc[-1] + pd.Timedelta(minutes=5)).isoformat()}
+
+
 def vix_percentile(closes):
     """Last completed session's close ranked against the 119 before it."""
     w = np.asarray(closes, dtype=float)[-120:]

@@ -32,6 +32,11 @@ The service builds from the `Dockerfile` on every push to `main`. In its Variabl
 
 The dashboard has no login: anyone with the link can see it. The buttons need `ADMIN_PIN`.
 
+Nifty and Bank Nifty come tick by tick from Dhan's live feed (`feed.py`), and from the 10-second price
+poll when the feed is down. They are for display only. The checks shown for the 60 stocks nearest to a
+breakout (`READY_CHECKS`) and the sector status refresh after each scan, only while nothing else waits.
+On the P&L tab, shadow rupees assume the amount you type there, and charges are not deducted.
+
 A volume at `/app/data` keeps the trade history. Do not push or change variables between 09:15 and
 15:30: each deploy restarts the scanner, and it needs a few minutes to load its candles again.
 

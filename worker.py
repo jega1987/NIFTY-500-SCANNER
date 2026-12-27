@@ -36,9 +36,12 @@ class Worker:
         self.stocks, self.frames, self.boxes, self.prices = {}, {}, {}, {}
         self.indices, self.index_frames, self.trends = {}, {}, {}
         self.queue, self.queued_hour, self.last_mark = [], None, None
+        self.extras = []                    # dashboard-only work, done when nothing else waits
+        self.checks, self.tape = {}, {}
         self.next_holiday_check = None
         self.vix, self.sessions = None, []
         self.next_poll = 0.0
+        self.polled = []                    # index ids that share the price poll
         self.trades = store.trades(active=True)
         self.status = {"state": "Starting", "error": None, "last_scan": None, "scan": None,
                        "unmapped": [], "no_data": []}
@@ -89,6 +92,9 @@ class Worker:
             if self.queue:
                 self.refresh_one(now)
                 return 0
+            if self.extras:
+                self.extra(now)
+                return 0
             self.note("Market closed" if now.time() >= CLOSE or now.weekday() >= 5 else "Ready for the open")
             return 5
         if now.time() >= hhmm("09:21") and not self.traded_today(now):
@@ -112,6 +118,9 @@ class Worker:
         if self.queue:
             self.refresh_one(now)
             return 0
+        if self.extras:
+            self.extra(now)
+            return 0
         self.note("Scanning every 5 minutes")
         return 0.5
 
@@ -134,9 +143,11 @@ class Worker:
                        for s, ind in members.items() if s in ids}
         missing = sorted(set(members) - set(ids))
         self.frames, self.boxes, self.index_frames, self.trends = {}, {}, {}, {}
+        self.extras, self.checks = [], {}
         self.next_holiday_check = self.last_mark = None
         self.vix = self.load_vix(now)
         self.sessions = self.load_sessions(now)
+        self.load_tape(now)
         failed = []
         for i, sym in enumerate(self.stocks):
             if i % 10 == 0:
@@ -156,6 +167,7 @@ class Worker:
         fresh = self.last_hour(began)       # an hour bar may have completed during a midday load
         self.queued_hour = fresh if fresh == self.last_hour(self.clock()) else None
         self.day = self.ready_day = now.date()
+        self.plan_extras(now, fetch=False)
         self.note("Ready", error=None, unmapped=missing, no_data=sorted(
             s for s in self.stocks if len(self.frames.get(s, ())) == 0))
         log.info("Ready: %d stocks, %d without candles", len(self.stocks), len(self.status["no_data"]))
@@ -264,6 +276,7 @@ class Worker:
         self.note(error=None, last_scan=mark.isoformat(), scan={
             "stocks": len(self.stocks), "coils": len(self.boxes), "above": len(above),
             "passed": passed, "late": len(late), "secs": round(time.monotonic() - t0, 1)})
+        self.plan_extras(mark)
 
     def take(self, setups, mark):
         """Gates that need more than the stock itself, then record the signals."""
@@ -305,16 +318,102 @@ class Worker:
         name, sid = universe.sector_index(sym, self.stocks[sym]["industry"], self.indices)
         if not sid:
             return None, None
-        at, bias = self.index_frames.get(sid, (None, None))
+        at, bias, _change = self.index_frames.get(sid, (None, None, None))
         if at != mark:
+            change = None
             try:
                 f = closed_by(self.dhan.candles(sid, mark - timedelta(days=12), mark, index=True), mark)
-                bias = rules.sector_bias(f)
+                bias, change = rules.sector_bias(f), rules.day_change(f)
             except DhanError as exc:
                 log.warning("%s not available: %s", name, exc)
                 bias = None
-            self.index_frames[sid] = (mark, bias)
+            with self.lock:
+                self.index_frames[sid] = (mark, bias, change)
         return name, bias
+
+    # ------------------------------------------------- extras for the dashboard
+    def plan_extras(self, mark, fetch=True):
+        """Queue a refresh of the sector status and checks of the nearest breakouts."""
+        near = [r["symbol"] for r in self.ready()[:cfg.READY_CHECKS]]
+        self.extras = [("sector", s, mark) for s in near] + [("check", s, fetch) for s in near]
+
+    def extra(self, now):
+        kind, sym, arg = self.extras.pop(0)
+        try:
+            if kind == "sector":
+                self.sector(sym, arg)       # one request per sector: the rest reuse it
+                return
+            df = self.load(sym, now) if arg else self.frames.get(sym)
+            box = next((b for b in self.boxes.get(sym, []) if b["current"]), None)
+            got = rules.readiness(df, box["hi"]) if box and df is not None else None
+            with self.lock:
+                self.checks[sym] = got
+        except DhanError as exc:
+            if exc.is_auth:
+                raise
+            log.warning("%s checks not refreshed: %s", sym, exc)
+
+    def load_tape(self, now):
+        """Nifty and Bank Nifty for the top of the page. Missing data only leaves them blank."""
+        tape = {}
+        for label, names in (("Nifty 50", ["NIFTY", "NIFTY 50"]), ("Bank Nifty", ["BANKNIFTY", "NIFTY BANK"])):
+            sid = next((self.indices[norm(n)] for n in names if norm(n) in self.indices), None)
+            if not sid:
+                continue
+            try:
+                closes = self.dhan.daily_closes(sid, now.date() - timedelta(days=15), now.date())
+            except DhanError as exc:
+                log.warning("%s closes not available: %s", label, exc)
+                closes = []
+            tape[sid] = {"name": label, "closes": closes, "price": closes[-1][1] if closes else None,
+                         "move": None, "at": None, "live": 0.0}
+        with self.lock:
+            self.tape = tape
+        try:
+            got = self.dhan.prices([], list(tape)) if tape else {}
+        except DhanError as exc:
+            log.warning("Index prices not available: %s", exc)
+            got = {}
+        self.polled = [s for s in tape if ("IDX_I", s) in got]      # only what Dhan answers joins the poll
+        self.poll_tape(got)
+
+    def index_ids(self):
+        with self.lock:
+            return list(self.tape)
+
+    def tick(self, sid, price, live=True):
+        with self.lock:
+            t = self.tape.get(sid)
+            if not t or price <= 0:
+                return
+            if live:
+                t["live"] = time.monotonic()
+            if t["price"] is not None and price != t["price"]:
+                t["move"] = round(price - t["price"], 2)
+            t["price"], t["at"] = price, self.clock().isoformat(timespec="seconds")
+
+    def poll_tape(self, got):
+        """The poll fills in only while the live feed is silent."""
+        for sid in self.polled:
+            if ("IDX_I", sid) in got and time.monotonic() - self.tape[sid]["live"] > 15:
+                self.tick(sid, got["IDX_I", sid], live=False)
+
+    def market_hours(self):
+        now = self.clock()
+        if now.weekday() >= 5 or not hhmm("09:00") <= now.time() < hhmm("15:35"):
+            return False
+        return now.time() < hhmm("09:21") or self.sessions[-1:] == [now.date()]
+
+    def ticks(self):
+        """What the page asks for every second."""
+        with self.lock:
+            out = []
+            for t in self.tape.values():
+                last = self.sessions[-1] if self.sessions else None
+                prev = next((c for d, c in reversed(t["closes"]) if last and d < last), None)
+                out.append({"name": t["name"], "price": t["price"], "prev": prev, "move": t["move"], "at": t["at"],
+                            "live": bool(t["live"]) and time.monotonic() - t["live"] < 15})
+        return out
 
     # -------------------------------------------------------- open trades
     def update_prices(self):
@@ -322,7 +421,8 @@ class Worker:
         for t in self.trades:                    # a held stock can leave the index
             if t["symbol"] not in self.stocks and t.get("live"):
                 by_sid[t["live"]["sid"]] = t["symbol"]
-        got = self.dhan.prices(list(by_sid))
+        got = self.dhan.prices(list(by_sid), self.polled)
+        self.poll_tape(got)
         with self.lock:
             self.prices.update({by_sid[sid]: p for sid, p in got.items() if sid in by_sid})
 
@@ -371,19 +471,39 @@ class Worker:
     def mode(self):
         return self.store.get("mode", "shadow")
 
-    def view(self):
-        today = self.clock().date().isoformat()
+    def ready(self):
+        """Stocks inside a qualifying box, nearest to an upside breakout first."""
+        out = []
         with self.lock:
-            ready = []
             for sym, bx in self.boxes.items():
                 b, p = next((x for x in bx if x["current"]), None), self.prices.get(sym)
                 if b and p and b["lo"] <= p <= b["hi"]:
-                    ready.append({"symbol": sym, "price": p, "hi": b["hi"], "lo": b["lo"], "bars": b["bars"],
-                                  "dist": round((b["hi"] - p) / p * 100, 2),
-                                  "since": b["start"].isoformat()})
+                    name, sid = universe.sector_index(sym, self.stocks[sym]["industry"], self.indices)
+                    _at, bias, change = self.index_frames.get(sid, (None, None, None))
+                    out.append({"symbol": sym, "price": p, "hi": b["hi"], "lo": b["lo"], "bars": b["bars"],
+                                "dist": round((b["hi"] - p) / p * 100, 2), "since": b["start"].isoformat(),
+                                "checks": self.checks.get(sym), "sector": name, "bias": bias, "change": change})
+        return sorted(out, key=lambda r: r["dist"])
+
+    def pnl(self):
+        """Every trade, cut down to what the P&L tab adds up."""
+        keep = ("id", "symbol", "opened", "closed", "status", "mode", "entry", "sl", "exit", "ltp", "r", "exit_reason")
+        rows = []
+        for t in self.store.trades():
+            row, v = {k: t.get(k) for k in keep}, t.get("live")
+            if v:                           # a real trade: rupees actually paid and received
+                row.update(bought=v["bought"], cash=round(v["cash"] + v["held"] * t["ltp"], 2), done=v["done"])
+            rows.append(row)
+        return {"trades": rows, "capital": cfg.CAPITAL_PER_TRADE}
+
+    def view(self):
+        today = self.clock().date().isoformat()
+        with self.lock:
             status = dict(self.status, vix=self.vix, count=len(self.stocks))
-        ready.sort(key=lambda r: r["dist"])
-        return {"now": self.clock().isoformat(timespec="seconds"), "status": status, "mode": self.mode(),
+        ready = self.ready()
+        return {"need": {"bars": cfg.MIN_SQUEEZE_BARS, "volume": cfg.VOLUME_MULT, "adx": cfg.ADX_THRESHOLD,
+                         "score": cfg.MIN_COMPOSITE},
+                "now": self.clock().isoformat(timespec="seconds"), "status": status, "mode": self.mode(),
                 "paused": bool(self.store.get("paused")), "capital": cfg.CAPITAL_PER_TRADE,
                 "trades": self.store.trades()[:200], "ready": ready,
                 "decisions": self.store.decisions(today)}
