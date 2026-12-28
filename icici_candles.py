@@ -1,14 +1,18 @@
 """
-Downloads a year of 5-minute candles for the Nifty 500 from ICICI Direct's Breeze
-API, keeps them in data/candles.db, and runs the backtest on them.
+A year of 5-minute candles for the Nifty 500, half from ICICI Direct and half from
+Dhan so that it is ready in one day, and the backtest on them.
 
-The scanner starts it as a separate low-priority process (`python icici_candles.py`).
-It only reads market data: there is no order code here, and it never uses Dhan.
+The scanner starts it as a separate low-priority process (`python icici_candles.py`)
+with three threads: ICICI, Dhan and the backtest, which takes each stock as soon as
+its year is complete. Candles are kept in data/candles.db, results in
+data/backtest-icici.jsonl. There is no order code here.
 
-ICICI needs a login with an OTP each day. The scanner's page /icici takes the day's
-session key, guarded by ADMIN_PIN, and hands it over through data/candles.db. ICICI allows 100 calls a minute and 5,000 a day, and
-1,000 candles a call, so the year takes two days or a little more. The newest
-candles come first, so the first day already gives about half a year.
+ICICI allows 100 calls a minute, 5,000 a day and 1,000 candles a call, and needs an
+OTP login each day: the scanner's page /icici takes the day's session key, guarded
+by ADMIN_PIN, and hands it over through the database. Dhan is used with the
+scanner's saved token only, at a pace that leaves room for the live scan.
+ICICI's prices may not be adjusted for splits, so a stock with a jump is loaded
+again from Dhan, and a few stocks are loaded from both to compare them.
 """
 import csv
 import html
@@ -24,19 +28,19 @@ import time
 import warnings
 import zipfile
 import zlib
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, quote_plus, urlparse
 
 import httpx
-import numpy as np
 import pandas as pd
 
 import backtest
 import rules
 import universe
-from candles import COLS, now_ist, session_only
+from candles import COLS, hhmm, now_ist, session_only
 from config import cfg
+from dhan import Dhan, DhanError, norm
 
 log = logging.getLogger("icici")
 CUSTOMER = "https://api.icicidirect.com/breezeapi/api/v1/customerdetails"
@@ -45,7 +49,8 @@ LOGIN = "https://api.icicidirect.com/apiuser/login?api_key="
 MASTER = "https://directlink.icicidirect.com/MotherAppMaster/SecurityMaster.zip"
 GROUP, GROUPS = 13, 20              # 13 sessions = 975 candles, one call; the first group is only warm-up
 DAY_CALLS, GAP = 4950, 0.65
-BANK = "INDEX:NIFTY BANK"           # the one sector index with a known ICICI code; checks the sector estimate
+ICICI_STOCKS = 240                  # 240 x 20 calls fit in one day
+RESULTS = "backtest-icici.jsonl"
 
 
 class Refused(RuntimeError):
@@ -116,8 +121,8 @@ class Store:
         body = zlib.compress(f.to_csv(index=False).encode())
         self.run("INSERT OR REPLACE INTO chunk VALUES (?, ?, ?, ?)", (symbol, day, len(f), body))
 
-    def have(self):
-        return set(self.run("SELECT symbol, day FROM chunk"))
+    def have(self, symbol=None):
+        return set(self.run("SELECT symbol, day FROM chunk WHERE ? IS NULL OR symbol = ?", (symbol, symbol)))
 
     def candles(self, symbol):
         parts = [pd.read_csv(io.BytesIO(zlib.decompress(b)), parse_dates=["timestamp"])
@@ -171,10 +176,10 @@ class Breeze:
             raise Refused("ICICI gave no session for this key", "login")
         self.store.set("session", {"day": self.today(), "token": d["session_token"]})
 
-    def candles(self, code, first, last, interval="5minute"):
+    def candles(self, code, first, last):
         try:
             rows = self._ask("GET", CHARTS, params={
-                "interval": interval, "from_date": f"{first}T09:15:00.000Z", "to_date": f"{last}T15:30:00.000Z",
+                "interval": "5minute", "from_date": f"{first}T09:15:00.000Z", "to_date": f"{last}T15:30:00.000Z",
                 "stock_code": code, "exch_code": "NSE", "product_type": "cash"},
                 headers={"Content-Type": "application/json", "X-SessionToken": self.token() or "", "apikey": self.key})
         except Refused as exc:
@@ -184,85 +189,90 @@ class Breeze:
         return rows or []
 
 
+def split(members, codes):
+    """(ICICI's stocks, Dhan's stocks): the first 240 by name that ICICI has a code for, and the rest."""
+    icici = [s for s in sorted(members) if s in codes][:ICICI_STOCKS]
+    return icici, sorted(set(members) - set(icici))
+
+
 class Job:
-    def __init__(self, store, breeze, sleep=time.sleep):
-        self.store, self.breeze, self.sleep = store, breeze, sleep
-        self.state, self.problem = "Starting", None
-        self.refused = {}           # (symbol, first day): times refused since the start
+    def __init__(self, store, breeze, dhan=None, sleep=time.sleep):
+        self.store, self.breeze, self.dhan, self.sleep = store, breeze, dhan, sleep
+        self.refused = {}           # (symbol, first day) or symbol: times refused since the start
+        self.ids = self.indices = None
 
-    def show(self, state, problem=None):
-        self.state, self.problem = state, problem
-        self.store.set("status", {"state": state, "problem": problem})
+    def show(self, part, state, problem=None):
+        self.store.set("status " + part, {"state": state, "problem": problem})
 
-    # ------------------------------------------------------------ download
     def plan(self):
-        """The stocks, their ICICI codes and the session groups, fixed on the first run."""
+        """Fixed on the first run. Trading days, VIX and sectors come from the first backtest file."""
         p = self.store.get("plan")
-        if p:
-            return p
-        members = universe.nifty500()
-        codes = parse_codes(httpx.get(MASTER, timeout=90, follow_redirects=True).raise_for_status().content)
-        end = now_ist().date() - timedelta(days=1)
-        days = self.breeze.candles("NIFTY", end - timedelta(days=420), end, "1day")
-        sessions = sorted({str(r["datetime"])[:10] for r in days})[-GROUP * GROUPS:]
-        if len(sessions) < GROUP * GROUPS:
-            raise Refused(f"ICICI listed only {len(sessions)} trading days")
-        p = {"members": members, "sessions": sessions, "codes": {s: codes[s] for s in members if s in codes},
-             "missing": sorted(s for s in members if s not in codes)}
-        self.store.set("plan", p)
-        log.info("Plan: %d stocks, %d without an ICICI code, %s to %s", len(p["codes"]), len(p["missing"]),
-                 sessions[0], sessions[-1])
+        if not p:
+            with open(Path(cfg.DATA_DIR) / "backtest.jsonl") as fh:
+                head = json.loads(fh.readline())
+            sessions = sorted(head["nifty"])[-GROUP * GROUPS:]
+            if len(sessions) < GROUP * GROUPS:
+                raise Refused(f"only {len(sessions)} trading days known")
+            codes = parse_codes(httpx.get(MASTER, timeout=90, follow_redirects=True).raise_for_status().content)
+            icici, dhan = split(head["members"], codes)
+            p = {"head": head, "sessions": sessions, "icici": {s: codes[s] for s in icici}, "dhan": dhan,
+                 "both": icici[::24]}
+            self.store.set("plan", p)
+            log.info("Plan: %d stocks from ICICI, %d from Dhan, %s to %s", len(icici), len(dhan), sessions[0],
+                     sessions[-1])
         return p
 
-    @staticmethod
-    def todo(plan, have):
-        """(symbol, code, first day, last day), newest group first."""
-        s = plan["sessions"]
-        groups = [(s[i], s[i + GROUP - 1]) for i in range(0, len(s), GROUP)][::-1]
-        names = [(BANK, "CNXBAN")] + sorted(plan["codes"].items())
-        return [(n, c, a, b) for a, b in groups for n, c in names if (n, a) not in have]
-
-    def download(self):
-        """Fetch until done, or until the login or the day's calls run out. True when all is saved."""
-        plan = self.plan()
-        newest, fails = plan["sessions"][-GROUP], 0
-        todo = self.left(plan)
-        for i, (sym, code, first, last) in enumerate(todo):
-            if self.breeze.calls() >= DAY_CALLS:
-                return
-            if i % 20 == 0:
-                self.show(f"Downloading, {len(todo) - i} calls left")
-            if self.store.run("SELECT 1 FROM chunk WHERE symbol = ? AND day = ?", (sym, first)):
-                continue                    # filled in below, from before the stock was listed
-            try:
-                rows = self.breeze.candles(code, first, last)
-                f = frame(rows)
-                if first == newest and f.empty:
-                    raise Refused(f"no candles for the latest days ({len(rows)} rows)")
-            except Refused as exc:
-                if exc.kind == "login":
-                    raise
-                if exc.kind == "limit" and self.breeze.calls() > 4000:
-                    self.store.set("calls", {"day": self.breeze.today(), "n": DAY_CALLS})
-                    continue
-                fails += 1
-                self.refused[sym, first] = self.refused.get((sym, first), 0) + 1
-                log.warning("%s %s: %s", sym, first, exc)
-                if fails >= 20:
-                    raise Refused(f"Stopped after 20 refusals in a row, the last: {exc}") from None
-                self.sleep(60 if exc.kind == "limit" else 3)
-                continue                    # tried again on the next pass
-            fails = 0
-            if len(rows) >= 1000 or (len(f) and not first <= str(f["timestamp"].iloc[0].date()) <= last):
-                log.warning("%s %s: %d candles, first %s", sym, first, len(rows), f["timestamp"].iloc[0] if len(f) else None)
-            self.store.save(sym, first, f)
-            self.before_listing(plan, sym, first, f)
-            if i % 250 == 0:
-                log.info("Download: %d calls left, %s %s gave %d candles", len(todo) - i, sym, first, len(f))
-
+    # --------------------------------------------------------------- ICICI
     def left(self, plan):
-        """What is still to fetch, without the parts ICICI refused four times."""
-        return [t for t in self.todo(plan, self.store.have()) if self.refused.get((t[0], t[2]), 0) < 4]
+        """(symbol, code, first day, last day) still to fetch, newest first within a stock."""
+        s, have = plan["sessions"], self.store.have()
+        groups = [(s[i], s[i + GROUP - 1]) for i in range(0, len(s), GROUP)][::-1]
+        return [(n, c, a, b) for n, c in sorted(plan["icici"].items()) for a, b in groups
+                if (n, a) not in have and self.refused.get((n, a), 0) < 4]
+
+    def icici(self):
+        plan = self.plan()
+        todo, newest, fails = self.left(plan), plan["sessions"][-GROUP], 0
+        if not todo:
+            self.show("icici", "ICICI part finished")
+        elif self.breeze.calls() >= DAY_CALLS:
+            self.show("icici", "Today's ICICI calls are used up. Log in again tomorrow for the rest")
+        elif not self.breeze.token():
+            self.show("icici", "Waiting for today's ICICI login")
+        else:
+            for i, (sym, code, first, last) in enumerate(todo):
+                if self.breeze.calls() >= DAY_CALLS:
+                    break
+                if i % 20 == 0:
+                    self.show("icici", f"Downloading from ICICI, {len(todo) - i} calls left")
+                if (sym, first) in self.store.have(sym):
+                    continue                # filled in below, from before the stock was listed
+                try:
+                    rows = self.breeze.candles(code, first, last)
+                    f = frame(rows)
+                    if first == newest and f.empty:
+                        raise Refused(f"no candles for the latest days ({len(rows)} rows)")
+                except Refused as exc:
+                    if exc.kind == "login":
+                        raise
+                    if exc.kind == "limit" and self.breeze.calls() > 4000:
+                        self.store.set("calls", {"day": self.breeze.today(), "n": DAY_CALLS})
+                        break
+                    fails += 1
+                    self.refused[sym, first] = self.refused.get((sym, first), 0) + 1
+                    log.warning("ICICI, %s %s: %s", sym, first, exc)
+                    if fails >= 20:
+                        raise Refused(f"20 refusals in a row, the last: {exc}") from None
+                    self.sleep(60 if exc.kind == "limit" else 3)
+                    continue                # tried again on the next pass
+                fails = 0
+                if len(rows) >= 1000 or (len(f) and not first <= str(f["timestamp"].iloc[0].date()) <= last):
+                    log.warning("ICICI, %s %s: %d candles from %s", sym, first, len(rows), rows[0].get("datetime"))
+                self.store.save(sym, first, f)
+                self.before_listing(plan, sym, first, f)
+                if i % 250 == 0:
+                    log.info("ICICI: %d calls left, %s %s gave %d candles", len(todo) - i, sym, first, len(f))
+        return 5
 
     def before_listing(self, plan, sym, first, f):
         """Two empty groups in a row: the stock was not listed yet, so older groups need no call."""
@@ -273,145 +283,187 @@ class Job:
             for day in starts[:at]:
                 self.store.save(sym, day, f)
 
-    # ------------------------------------------------------------ backtest
-    def sectors(self, plan):
-        """
-        5-minute sector indices estimated from their Nifty 500 members, weighted by
-        traded value, because ICICI publishes no codes for NSE's sector indices.
-        """
-        groups = {}
-        for sym in plan["codes"]:
-            name = sector_name(sym, plan["members"][sym])
-            if name:
-                groups.setdefault(name, []).append(sym)
-        out = {}
-        for name, syms in groups.items():
-            moves, opens, weights = {}, {}, {}
-            for sym in syms:
-                f = self.store.candles(sym)
-                if f is None or len(f) < 500:
-                    continue
-                f = f.set_index("timestamp")
-                before = f["close"].shift()
-                moves[sym], opens[sym] = (f["close"] / before - 1).clip(-.2, .2), (f["open"] / before - 1).clip(-.2, .2)
-                weights[sym] = float((f["close"] * f["volume"]).sum() / f.index.normalize().nunique())
-            if moves:
-                out[name] = estimate(pd.DataFrame(moves), pd.DataFrame(opens), pd.Series(weights))
-        return out
+    # ---------------------------------------------------------------- Dhan
+    def dhan_todo(self, plan):
+        """Names in the store: sector indices, Dhan's stocks, then ICICI stocks wanted from Dhan as well."""
+        sectors = sorted({"INDEX:" + x for x in plan["head"]["sectors"].values() if x})
+        extra = ["DHAN:" + s for s in sorted({*plan["both"], *self.store.get("recheck", [])})]
+        have = {s for s, _d in self.store.have()}
+        return [n for n in sectors + plan["dhan"] + extra if n not in have and self.refused.get(n, 0) < 3]
 
-    def backtest(self):
-        """
-        Writes data/backtest-icici.jsonl in the layout of backtest.py, over the newest
-        unbroken run of saved groups. VIX and Nifty are not in it.
-        """
-        plan, have = self.store.get("plan"), self.store.have()
-        s = plan["sessions"]
-        starts, full = s[::GROUP], []
-        for a in starts[::-1]:
-            if sum((n, a) in have for n in plan["codes"]) < 0.99 * len(plan["codes"]):
-                break
-            full.insert(0, a)
-        if len(full) < 3:
-            return
-        first = datetime.fromisoformat(full[1]).date()
-        sessions = [datetime.fromisoformat(d).date() for d in s]
-        self.show("Backtest: building the sector indices")
-        index, bank, biases = self.sectors(plan), self.store.candles(BANK), {}
-
-        def bias(name, mark, f):
-            if (name, mark) not in biases:
-                biases[name, mark] = rules.sector_bias(
-                    f[(f["timestamp"] < mark) & (f["timestamp"] >= mark - pd.Timedelta(days=12))])
-            return biases[name, mark]
-        path = Path(cfg.DATA_DIR) / "backtest-icici.jsonl"
-        part = path.with_suffix(".part")
-        with open(part, "w") as out:
-            def line(x):
-                out.write(json.dumps(x, default=str) + "\n")
-            line({"start": first, "end": s[-1], "members": plan["members"], "missing": plan["missing"],
-                  "sessions": s, "source": "ICICI Direct", "settings": {
-                      k: getattr(cfg, k) for k in dir(cfg) if k.isupper()
-                      and isinstance(getattr(cfg, k), (int, float, bool))}})
-            for i, sym in enumerate(sorted(plan["codes"])):
-                if i % 10 == 0:
-                    self.show(f"Backtest: stock {i + 1} of {len(plan['codes'])}")
-                f = self.store.candles(sym)
-                f = f[f["timestamp"] >= full[0]].reset_index(drop=True) if f is not None else f
-                if f is None or f.empty or f["timestamp"].iloc[-1].date() < first:
-                    line({"symbol": sym, "missing": "no candles"})
-                    continue
-                name = sector_name(sym, plan["members"][sym])
-                got = index.get(name)
-                found = backtest.test_stock(sym, f, first, sessions,
-                                            (lambda m: bias(name, m, got)) if got is not None else lambda m: None)
-                for t in found:
-                    t["sector"] = name
-                    if name == "NIFTY BANK" and bank is not None:
-                        t["bias_real"] = bias(BANK, pd.Timestamp(t["opened"]), bank)
-                line({"symbol": sym, "data": backtest.quality(f, first), "setups": found})
-            line({"done": True})
-        part.replace(path)
-        self.store.set("tested", len(have))
-        log.info("Backtest finished: %s to %s", first, s[-1])
-
-    # ---------------------------------------------------------------- loop
-    def step(self):
-        """One round of work. Returns how long to rest."""
-        plan = self.store.get("plan")
-        if (plan is None or self.left(plan)) and self.breeze.calls() < DAY_CALLS:
-            if self.breeze.token():
-                self.download()
-                return 5
-            waiting = "Waiting for today's ICICI login"
-        elif self.left(plan):
-            waiting = "Today's ICICI calls are used up. Log in again tomorrow for the rest"
-        else:
-            gaps = len(self.todo(plan, self.store.have()))
-            waiting = "Finished: all candles are saved" + (f", except {gaps} parts ICICI refused" if gaps else "")
-        if plan and self.store.get("tested") != len(self.store.have()):
-            self.backtest()
-        self.show(waiting, self.problem)
+    def from_dhan(self):
+        plan = self.plan()
+        todo = self.dhan_todo(plan)
+        if not todo:
+            self.show("dhan", "Dhan part finished")
+            return 5
+        token = self.dhan._saved()
+        if not token or not self.dhan._works(token):
+            self.show("dhan", "Waiting for the scanner's Dhan login")
+            return 60
+        if not self.ids:
+            self.ids, self.indices = self.dhan.instruments()
+        first, last = plan["sessions"][0], plan["sessions"][-1]
+        begin = datetime.combine(datetime.fromisoformat(first).date(), hhmm("09:15"))
+        end = datetime.combine(datetime.fromisoformat(last).date(), hhmm("15:30"))
+        for i, name in enumerate(todo):
+            if i % 5 == 0:
+                self.show("dhan", f"Downloading from Dhan, {len(todo) - i} left")
+            index = name.startswith("INDEX:")
+            sid = self.indices.get(norm(name[6:])) if index else self.ids.get(name.replace("DHAN:", ""), [None])[0]
+            try:
+                f = backtest.history(self.dhan, sid, begin, end, index=index) if sid else None
+            except DhanError as exc:
+                log.warning("Dhan, %s: %s", name, exc)
+                if exc.is_auth or "token" in str(exc).lower():
+                    return 60               # the next round checks the token again
+                self.refused[name] = self.refused.get(name, 0) + 1
+                self.sleep(20)
+                continue
+            if f is None or f.empty:
+                f = pd.DataFrame(columns=COLS)
+            self.store.save(name, first, f)
+            if i % 50 == 0:
+                log.info("Dhan: %d left, %s gave %d candles", len(todo) - i, name, len(f))
         return 5
 
-    def run(self):
+    # ------------------------------------------------------------ backtest
+    def ready(self, plan, tested):
+        """[(symbol, where its candles are)] whose year is complete and that are not tested yet."""
+        have, groups = self.store.have(), plan["sessions"][::GROUP]
+        saved, out = {s for s, _d in have}, []
+        recheck = set(self.store.get("recheck", []))
+        for sym in sorted(plan["head"]["members"]):
+            name = plan["head"]["sectors"].get(sym)
+            if sym in tested or (name and "INDEX:" + name not in saved):
+                continue
+            if "DHAN:" + sym in saved and sym in recheck:
+                out.append((sym, "DHAN:" + sym))
+            elif sym in recheck:
+                continue
+            elif sym in plan["icici"] and all((sym, g) in have for g in groups):
+                out.append((sym, sym))
+            elif sym not in plan["icici"] and sym in saved:
+                out.append((sym, sym))
+        return out
+
+    def test(self):
+        plan = self.plan()
+        path = Path(cfg.DATA_DIR) / RESULTS
+        rows = []
+        for text in path.read_text().splitlines() if path.exists() else []:
+            try:
+                rows.append(json.loads(text))
+            except ValueError:              # cut off by a restart: that stock runs again
+                pass
+        if any(r.get("done") for r in rows):
+            return 60
+        s = plan["sessions"]
+        first, sessions = datetime.fromisoformat(s[GROUP]).date(), [datetime.fromisoformat(d).date() for d in s]
+        tested = {r["symbol"] for r in rows if "symbol" in r}
+        todo = self.ready(plan, tested)
+        if not todo and len(tested) < len(plan["head"]["members"]):
+            return 5
+        # Written whole, so that a cut-off line never joins the next one.
+        with open(path, "w") as out:
+            def line(x):
+                out.write(json.dumps(x, default=str) + "\n")
+                out.flush()
+            line({**plan["head"], "start": first, "end": s[-1]})
+            for r in rows:
+                if "symbol" in r:
+                    line(r)
+            for sym, place in todo:
+                f = self.store.candles(place)
+                source = "ICICI" if sym in plan["icici"] and place == sym else "Dhan"
+                if f is None or f["timestamp"].iloc[-1].date() < first:
+                    line({"symbol": sym, "missing": "no candles", "source": source})
+                    tested.add(sym)
+                    continue
+                data = backtest.quality(f, first)
+                if source == "ICICI" and data["jumps"]:
+                    self.store.set("recheck", sorted({*self.store.get("recheck", []), sym}))
+                    continue                # perhaps a split: tested on Dhan's candles instead
+                name = plan["head"]["sectors"].get(sym)
+                bias = self.bias("INDEX:" + name) if name else lambda mark: None
+                line({"symbol": sym, "source": source, "data": data,
+                      "setups": backtest.test_stock(sym, f, first, sessions, bias)})
+                tested.add(sym)
+                self.show("backtest", f"Backtest: {len(tested)} of {len(plan['head']['members'])} stocks tested")
+            if len(tested) == len(plan["head"]["members"]):
+                self.compare(plan)
+                line({"done": now_ist().isoformat(timespec="seconds")})
+                self.show("backtest", "Backtest finished")
+                log.info("Backtest finished")
+        return 5
+
+    def bias(self, name):
+        """The sector's bias at a moment, remembered."""
+        if name not in self.biases:
+            f, known = self.store.candles(name), {}
+
+            def at(mark):
+                if f is None:
+                    return None
+                if mark not in known:
+                    known[mark] = rules.sector_bias(
+                        f[(f["timestamp"] < mark) & (f["timestamp"] >= mark - pd.Timedelta(days=12))])
+                return known[mark]
+            self.biases[name] = at
+        return self.biases[name]
+
+    biases = {}
+
+    def compare(self, plan):
+        """Stocks loaded from both sources, candle by candle."""
+        out = []
+        for sym in plan["both"]:
+            a, b = self.store.candles(sym), self.store.candles("DHAN:" + sym)
+            if a is None or b is None:
+                continue
+            m = a.merge(b, on="timestamp", suffixes=("_i", "_d"))
+            off = (m["close_i"] / m["close_d"] - 1).abs()
+            out.append({"symbol": sym, "icici": len(a), "dhan": len(b), "same_time": len(m),
+                        "close_off_over_0.1pct": round(float((off > .001).mean()) * 100, 2),
+                        "worst_pct": round(float(off.max()) * 100, 2),
+                        "volume_ratio": round(float(m["volume_i"].sum() / max(m["volume_d"].sum(), 1)), 3)})
+        self.store.set("compared", out)
+        log.info("Compared: %s", json.dumps(out))
+
+    # ---------------------------------------------------------------- loop
+    def loop(self, part, work):
         while True:
             try:
-                rest = self.step()
+                rest = work()
             except Refused as exc:
-                log.error("%s", exc)
-                self.show(self.state, str(exc))
+                log.error("%s: %s", part, exc)
+                self.show(part, "Trying again shortly", str(exc))
                 rest = 5 if exc.kind == "login" else 120
             except Exception as exc:
-                log.exception("Unexpected error")
-                self.show(self.state, type(exc).__name__)
+                log.exception("Unexpected error in the %s part", part)
+                self.show(part, "Trying again shortly", type(exc).__name__)
                 rest = 120
             self.sleep(rest)
 
-
-def sector_name(sym, industry):
-    """The sector index the scanner uses for a stock, by its first name."""
-    if sym in universe.BANKS:
-        return "NIFTY BANK"
-    return (universe.INDUSTRY_INDEX.get(industry.lower()) or [None])[0]
-
-
-def estimate(moves, opens, weights):
-    """Candles of an index that moves by the weighted average of its members' moves."""
-    def average(x):
-        w = x.notna().mul(weights, axis=1)
-        return (x.mul(weights, axis=1).sum(axis=1) / w.sum(axis=1).replace(0, np.nan)).fillna(0)
-    close = 1000 * (1 + average(moves)).cumprod()
-    before = close.shift().fillna(1000.0)
-    start = before * (1 + average(opens))
-    return pd.DataFrame({"timestamp": close.index, "open": start.to_numpy(), "high": np.maximum(start, close).to_numpy(),
-                         "low": np.minimum(start, close).to_numpy(), "close": close.to_numpy(), "volume": 0.0})
+    def run(self):
+        while True:                         # the plan first, once, before the threads need it
+            try:
+                self.plan()
+                break
+            except Exception as exc:
+                log.exception("No plan yet")
+                self.show("icici", "Preparing", type(exc).__name__)
+                self.sleep(60)
+        for part, work in (("icici", self.icici), ("dhan", self.from_dhan)):
+            threading.Thread(target=self.loop, args=(part, work), daemon=True).start()
+        self.loop("backtest", self.test)
 
 
 PAGE = """<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>ICICI candles</title><style>body{font:16px/1.5 system-ui;max-width:34rem;margin:2rem auto;padding:0 1rem}
 input{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.3rem 0 1rem}
 button{font:inherit;padding:.6rem 1.2rem}.note{background:#8882;padding:.8rem;border-radius:.4rem}</style>
-<h1>ICICI candles for the backtest</h1><p class="note">__STATUS__</p>
+<h1>Candles for the backtest</h1><p class="note">__STATUS__</p>
 <h2>1. Log in to ICICI</h2><form method="post" action="/icici/open" target="_blank">
 <label>ADMIN_PIN<input type="password" name="pin" autocomplete="off" required></label><button>Open ICICI login</button></form>
 <h2>2. Paste the address</h2><p>After the OTP, the browser lands on a page that may not load. Copy its whole address.</p>
@@ -426,17 +478,19 @@ class Desk:
 
     def status(self):
         store = self.breeze.store
-        saved, candles = store.run("SELECT COUNT(*), COALESCE(SUM(n), 0) FROM chunk")[0]
         plan = store.get("plan")
-        return {**store.get("status", {"state": "Starting", "problem": None}), "logged_in": bool(self.breeze.token()),
-                "calls_today": self.breeze.calls(), "saved": saved, "candles": candles,
-                "of": (len(plan["codes"]) + 1) * GROUPS if plan else None}
+        return {"parts": {p: store.get("status " + p, {"state": "Starting", "problem": None})
+                          for p in ("icici", "dhan", "backtest")},
+                "logged_in": bool(self.breeze.token()), "calls_today": self.breeze.calls(),
+                "candles": store.run("SELECT COALESCE(SUM(n), 0) FROM chunk")[0][0],
+                "recheck": store.get("recheck", []), "compared": store.get("compared"),
+                "stocks": {"icici": sorted(plan["icici"]), "dhan": plan["dhan"]} if plan else None}
 
     def page(self, message=""):
         s = self.status()
-        text = [message, f"{s['state']}.", f"{s['saved']:,} of {s['of'] or '?'} parts saved, "
-                f"{s['calls_today']:,} calls used today.", f"Last problem: {s['problem']}." if s["problem"] else ""]
-        return PAGE.replace("__STATUS__", html.escape(" ".join(x for x in text if x)))
+        text = [message] + [f"{p['state']}." + (f" Last problem: {p['problem']}." if p["problem"] else "")
+                            for p in s["parts"].values()] + [f"{s['calls_today']:,} ICICI calls used today."]
+        return PAGE.replace("__STATUS__", "<br>".join(html.escape(x) for x in text if x))
 
     def post(self, path, form):
         """After the PIN check. Returns (HTTP status, page, address to go to)."""
@@ -457,4 +511,4 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
     logging.getLogger("httpx").setLevel(logging.WARNING)    # its request lines carry addresses
     shared = Store(str(Path(cfg.DATA_DIR) / "candles.db"))
-    Job(shared, Breeze(shared)).run()
+    Job(shared, Breeze(shared), Dhan()).run()
