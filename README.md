@@ -96,10 +96,16 @@ switch closes every open trade and stops new signals.
 
 ## One-year backtest
 
-On Railway the scanner runs `backtest.py` once, in its own low-priority process: the same rules on a year of
-Dhan's 5-minute candles for every stock. It uses the scanner's saved token, pauses from 08:15 to 15:45 on
-weekdays, and does nothing once it has finished. Results are at `/api/backtest`, one line per stock. Delete
-`data/backtest.jsonl` and restart to run it again.
+On Railway, with BREEZE_API_KEY set, the scanner starts `icici_candles.py` in its own low-priority process. It
+downloads a year of 5-minute candles into `data/candles.db`, 240 stocks from ICICI Direct and the rest from Dhan,
+and runs the same rules on each stock (`backtest.py`) as soon as its year is complete. It has no order code.
+
+ICICI needs an OTP login each day: open `/icici`, enter ADMIN_PIN, log in, and paste back the address ICICI ends
+on. Dhan is used with the scanner's saved token. Progress and the list of stocks per source are at `/api/icici`,
+results at `/api/icici/backtest`, one line per stock. Trading days, India VIX and sectors are taken from
+`data/backtest.jsonl`, the file of the first, Dhan-only backtest.
+
+`python backtest.py` does it all with Dhan's candles; its results are at `/api/backtest`.
 
 ## Tests
 

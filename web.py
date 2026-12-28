@@ -7,9 +7,11 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from config import cfg
 from dhan import DhanError
+from icici_candles import Desk
 
 PAGE = Path(__file__).with_name("dashboard.html")
 _wrong = []             # (time, address) of recent wrong PINs
@@ -70,12 +72,17 @@ def control(worker, req, who=""):
 
 
 def serve(worker):
+    desk = Desk()
+
     class Handler(BaseHTTPRequestHandler):
-        def reply(self, code, body, kind="application/json"):
+        def reply(self, code, body, kind="application/json", goto=None):
             self.send_response(code)
+            if goto:
+                self.send_header("Location", goto)
             self.send_header("Content-Type", kind + "; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
             self.wfile.write(body)
 
@@ -93,11 +100,26 @@ def serve(worker):
             elif self.path == "/api/backtest":
                 done = Path(cfg.DATA_DIR) / "backtest.jsonl"
                 self.reply(200, done.read_bytes() if done.exists() else b"", "text/plain")
+            elif self.path == "/icici":
+                self.reply(200, desk.page().encode(), "text/html")
+            elif self.path == "/api/icici":
+                self.reply(200, json.dumps(desk.status()).encode())
+            elif self.path == "/api/icici/backtest":
+                done = Path(cfg.DATA_DIR) / "backtest-icici.jsonl"
+                self.reply(200, done.read_bytes() if done.exists() else b"", "text/plain")
             else:
                 self.reply(404, b"{}")
 
+        def icici(self, size):
+            form = {k: v[0] for k, v in parse_qs(self.rfile.read(size).decode("utf-8", "replace")).items()}
+            no = pin_problem(form.get("pin", ""), self.headers.get("X-Real-IP") or self.client_address[0])
+            code, page, goto = (no[0], desk.page(no[1] + "."), None) if no else desk.post(self.path, form)
+            self.reply(code, page.encode(), "text/html", goto)
+
         def do_POST(self):
             size = int(self.headers.get("Content-Length") or 0)
+            if self.path in ("/icici/open", "/icici/session") and size <= 4000:
+                return self.icici(size)
             if (self.path != "/api/control" or size > 2000
                     or self.headers.get("Content-Type", "").split(";")[0] != "application/json"):
                 return self.reply(400, b"{}")
