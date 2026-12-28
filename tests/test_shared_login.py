@@ -48,3 +48,25 @@ def test_refuses_another_account(monkeypatch, tmp_path):
     d, _ = desk(monkeypatch, tmp_path, ["good"], "good", client="2")
     with pytest.raises(DhanError):
         d.login()
+
+
+def test_a_cancelled_token_counts_as_a_login_problem():
+    assert DhanError("Invalid Token", "DH-906", 400).is_auth
+    assert not DhanError("Too many requests", "805", 429).is_auth
+
+
+def test_a_failed_calendar_check_is_not_a_holiday():
+    from datetime import datetime
+
+    from worker import Worker
+    w = Worker.__new__(Worker)
+    now, w.sessions, w.next_holiday_check = datetime(2026, 12, 28, 9, 21), [], None
+
+    def fail(at):
+        raise DhanError("Invalid Token", "DH-906", 400)
+    w.load_sessions = fail
+    for _ in range(2):
+        with pytest.raises(DhanError):
+            w.traded_today(now)
+    w.load_sessions = lambda at: [now.date()]
+    assert w.traded_today(now)
