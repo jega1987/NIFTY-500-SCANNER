@@ -18,6 +18,7 @@ import pandas as pd
 
 import rules
 import universe
+from breeze import Breeze
 from candles import closed_by, hhmm, merge, now_ist
 from config import cfg
 from dhan import DhanError, norm
@@ -28,9 +29,10 @@ OPEN, CLOSE = hhmm("09:15"), hhmm("15:30")
 
 
 class Worker:
-    def __init__(self, dhan, store, clock=now_ist, sleep=time.sleep, get_list=universe.nifty500):
+    def __init__(self, dhan, store, clock=now_ist, sleep=time.sleep, get_list=universe.nifty500, icici=None):
         self.dhan, self.store, self.clock, self.sleep, self.get_list = dhan, store, clock, sleep, get_list
-        self.orders = Orders(dhan, store)
+        self.icici = icici or Breeze(clock=clock)
+        self.orders = Orders(dhan, store, self.icici)
         self.lock = threading.RLock()       # guards what the dashboard reads
         self.day = self.ready_day = None
         self.stocks, self.frames, self.boxes, self.prices = {}, {}, {}, {}
@@ -437,15 +439,15 @@ class Worker:
         for t in list(self.trades):
             sym = t["symbol"]
             ltp = self.prices.get(sym)
+            held = sum(1 for d in self.sessions if d.isoformat() > t["opened"][:10])
             if ltp and t["status"] != "CLOSED":
                 t["ltp"] = ltp
-                held = sum(1 for d in self.sessions if d.isoformat() > t["opened"][:10])
                 rules.manage(t, ltp, now, self.trend(sym, now), held)
                 self.store.save(t)
             elif ltp:
                 t["ltp"] = ltp
             if t.get("live"):
-                self.orders.sync(t, now)
+                self.orders.sync(t, now, held)
             if t["status"] == "CLOSED" and not (t.get("live") and not t["live"]["done"]):
                 self.store.save(t)
                 with self.lock:
@@ -470,6 +472,13 @@ class Worker:
     # ------------------------------------------------------- the dashboard
     def mode(self):
         return self.store.get("mode", "shadow")
+
+    def broker_state(self):
+        """For the page: who gets real orders, and whether an ICICI login is missing."""
+        held = any(t.get("live") and not t["live"]["done"] and t["live"].get("broker") == "icici" for t in self.trades)
+        uses, ok = cfg.ORDER_BROKER == "icici" or held, self.icici.ready()
+        return {"name": "ICICI" if cfg.ORDER_BROKER == "icici" else "Dhan", "icici": uses, "icici_ok": ok,
+                "icici_needed": not ok and (held or (cfg.ORDER_BROKER == "icici" and self.mode() == "real"))}
 
     def ready(self):
         """Stocks inside a qualifying box, nearest to an upside breakout first."""
@@ -505,5 +514,5 @@ class Worker:
                          "score": cfg.MIN_COMPOSITE},
                 "now": self.clock().isoformat(timespec="seconds"), "status": status, "mode": self.mode(),
                 "paused": bool(self.store.get("paused")), "capital": cfg.CAPITAL_PER_TRADE,
-                "trades": self.store.trades()[:200], "ready": ready,
+                "broker": self.broker_state(), "trades": self.store.trades()[:200], "ready": ready,
                 "decisions": self.store.decisions(today)}

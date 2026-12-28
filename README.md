@@ -28,6 +28,7 @@ The service builds from the `Dockerfile` on every push to `main`. In its Variabl
 | `DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET` | your Dhan login |
 | `ADMIN_PIN` | a long PIN for the kill switch and the Shadow / Real switch |
 | `CAPITAL_PER_TRADE`, `ORDER_PROXY` | only for real orders, see below |
+| `ORDER_BROKER`, `BREEZE_API_KEY`, `BREEZE_SECRET_KEY` | only for real orders at ICICI Direct, see below |
 | `HOST`, `PORT` | `0.0.0.0` and `8000` |
 
 The dashboard has no login: anyone with the link can see it. The buttons need `ADMIN_PIN`.
@@ -64,15 +65,31 @@ It starts on Shadow: signals are tracked at live prices and nothing is sent to D
 Before you switch to Real:
 
 - Set `ADMIN_PIN` and `CAPITAL_PER_TRADE`.
-- Register a static IP with Dhan. If this machine has none, set `ORDER_PROXY` to a proxy that does.
+- Register a static IP with the broker. If this machine has none, set `ORDER_PROXY` to a proxy that does.
 - Activate DDPI at Dhan. Without it, selling shares held overnight can need a T-PIN by hand.
 - Start with a small `CAPITAL_PER_TRADE`. The order code is tested against a simulated
-  exchange only, never against Dhan.
+  exchange only, never against a broker.
 
 A real trade is a delivery (CNC) limit buy, then a stop-loss order at Dhan that moves up with the
 trade; T1 and T2 sell 50% and 30%. Limits: 5 open positions, no new buys after a Rs 5,000 loss in a
 day. Do not trade the same stock by hand in this account while a real trade is open.
-Watch the Orders column: `UNPROTECTED` or `CHECK DHAN` needs you to look at Dhan at once.
+Watch the Orders column: `UNPROTECTED`, `CHECK DHAN` or `CHECK ICICI` needs you to look at the broker at once.
+
+### Orders at ICICI Direct
+
+`ORDER_BROKER=icici` sends new real trades to ICICI Direct (`breeze.py`). Dhan still supplies all candles and
+prices: ICICI's 5,000 calls a day cannot cover 500 stocks. Open trades stay with the broker that bought them.
+
+1. On ICICI's Breeze page, register an app. Redirect URL: `https://127.0.0.1`. Primary IP: the address of the
+   proxy in `ORDER_PROXY`. ICICI lets you change the IP once a week.
+2. Set `BREEZE_API_KEY`, `BREEZE_SECRET_KEY`, `ORDER_PROXY` and `ORDER_BROKER=icici`.
+3. Allocate money to Equity at ICICI. Unallocated money cannot buy shares.
+4. Every trading day, before 09:15: press "ICICI login" on the dashboard, enter `ADMIN_PIN`, sign in with the
+   OTP and paste the address of the page you land on. ICICI allows no automatic login.
+
+Without that day's login no real order is sent, and shares held overnight have **no stop-loss order**: yesterday's
+expired at the close. The page shows a red line until you log in. Shares sold the day after the buy go as BTST.
+The ICICI code is tested against a stand-in built from ICICI's documentation, never against ICICI.
 
 Switching back to Shadow stops new real orders; open real positions are still managed. The kill
 switch closes every open trade and stops new signals.

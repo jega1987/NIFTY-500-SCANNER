@@ -1,16 +1,19 @@
 """
-Real orders (delivery buys on Dhan) that mirror a shadow trade.
+Real orders (delivery buys at Dhan or ICICI Direct) that mirror a shadow trade.
 
 The shadow trade decides; this module makes the shares held match it. Each
 trade has at most ONE order working at a time, and sync() moves it one step:
 
   buy     limit 0.5% above the price, cancelled if not filled in 45 seconds
-  stop    a stop-loss order at Dhan for all shares held, moved up with the trade
+  stop    a stop-loss order at the broker for all shares held, moved up with the trade
   sell    when the shadow trade books T1 / T2 or closes: cancel the stop, wait
-          until Dhan confirms, then sell at a limit that steps down until filled
+          until the broker confirms, then sell at a limit that steps down until filled
 
-Every order carries our own reference, saved BEFORE it is sent. If Dhan does
+Every order carries our own reference, saved BEFORE it is sent. If the broker does
 not answer, the reference is looked up instead of sending the order again.
+
+ORDER_BROKER picks the broker for new trades. A trade stays with the broker that
+bought its shares, whatever the setting says later.
 """
 import logging
 import math
@@ -36,8 +39,12 @@ def snap(price, tick, up):
 
 
 class Orders:
-    def __init__(self, dhan, store):
-        self.dhan, self.store = dhan, store
+    def __init__(self, dhan, store, icici=None):
+        self.brokers, self.store = {"dhan": dhan, "icici": icici}, store
+
+    def broker(self, v=None):
+        """The broker of this trade, or of the next one."""
+        return self.brokers[v.get("broker", "dhan") if v else cfg.ORDER_BROKER]
 
     # ------------------------------------------------------------- opening
     def refusal(self, active, today):
@@ -59,18 +66,22 @@ class Orders:
 
     def open(self, t, sid, tick, active, now):
         """Attach real orders to a new shadow trade."""
-        qty = int(cfg.CAPITAL_PER_TRADE // t["entry"])
+        qty, broker, code = int(cfg.CAPITAL_PER_TRADE // t["entry"]), self.broker(), sid
         why = self.refusal(active, now.date().isoformat())
+        if not why and not broker.ready():
+            why = f"Log in to {broker.name} first"
         if not why and qty < 1:
             why = f"One share costs more than Rs {cfg.CAPITAL_PER_TRADE:,.0f}"
         if not why:
             try:
-                funds, need = self.dhan.funds(), qty * t["entry"] * 1.01
+                code = broker.code(t["symbol"], sid)
+                funds, need = broker.funds(), qty * t["entry"] * 1.01
                 if funds < need:
                     why = f"Funds Rs {funds:,.0f}, need Rs {need:,.0f}"
             except DhanError as exc:
-                why = f"Could not read funds: {exc}"
-        t["live"] = {"sid": sid, "tick": tick, "want_qty": qty, "bought": 0, "held": 0, "sold": 0,
+                why = f"{broker.name}: {exc}"
+        t["live"] = {"sid": sid, "broker": cfg.ORDER_BROKER, "code": code, "tick": tick, "days": 0,
+                     "want_qty": qty, "bought": 0, "held": 0, "sold": 0,
                      "cash": 0.0, "order": None, "n": 0, "fails": 0, "retry_at": "", "buy_sent": False,
                      "done": bool(why), "note": f"Not traded: {why}" if why else "Buying"}
         self.store.save(t)
@@ -85,15 +96,21 @@ class Orders:
         q, (f1, f2, _) = t["live"]["bought"], cfg.SCALE_OUT
         return q - (int(q * f1) if t["tp1_hit"] else 0) - (int(q * f2) if t["tp2_hit"] else 0)
 
-    def sync(self, t, now):
+    def sync(self, t, now, days=0):
+        """One step. `days` is how many sessions have started since the shares were bought."""
         v = t["live"]
         if not v or v["done"]:
             return
-        before = str(v)
+        before, broker = str(v), self.broker(v)
+        if days != v.get("days"):
+            v["days"], v["swap"] = days, False
         try:
-            self._step(t, v, now)
+            if broker.ready():
+                self._step(t, v, now)
+            else:
+                v["note"] = f"UNPROTECTED - log in to {broker.name}: no order can be sent or checked until then"
         except DhanError as exc:
-            v["note"] = f"CHECK DHAN: {exc}"
+            v["note"] = f"CHECK {broker.name.upper()}: {exc}"
             log.warning("%s: %s", t["symbol"], exc)
         if str(v) != before:
             self.store.save(t)
@@ -115,7 +132,7 @@ class Orders:
             elif self._stop_price(t, v) > o["trigger"]:
                 trigger = self._stop_price(t, v)
                 try:
-                    self.dhan.modify_stop(o["id"], o["qty"], self._sl_limit(v, trigger), trigger)
+                    self.broker(v).modify_stop(o["id"], o["qty"], self._sl_limit(v, trigger), trigger)
                 except DhanError as exc:
                     if exc.uncertain:
                         raise
@@ -141,21 +158,22 @@ class Orders:
             self._send(t, "stop", v["held"], t["ltp"], now)
 
     def _read(self, t, v, o, now):
-        """Update the working order from Dhan. True while it is still working."""
+        """Update the working order from the broker. True while it is still working."""
+        broker = self.broker(v)
         if not o["id"]:
             try:
-                found = self.dhan.order(ref=o["ref"])
+                found = broker.find(o)
             except DhanError as exc:
                 if exc.uncertain:
                     raise
                 found = {}
             if not found.get("orderId"):
-                if now.timestamp() - o["at"] > 20:      # Dhan never received it
-                    self._failed(v, o, "Dhan has no record of the order", now)
+                if now.timestamp() - o["at"] > 20:      # it was never received
+                    self._failed(v, o, o.get("why") or f"{broker.name} has no record of the order", now)
                 return False
             o["id"] = str(found["orderId"])
         else:
-            found = self.dhan.order(oid=o["id"])
+            found = broker.order(o["id"])
         status = str(found.get("orderStatus") or "").upper()
         filled = int(found.get("filledQty") or 0)
         avg = float(found.get("averageTradedPrice") or 0)
@@ -177,7 +195,7 @@ class Orders:
             return True
         v["order"] = None
         if status == "REJECTED":
-            self._failed(v, o, str(found.get("omsErrorDescription") or "rejected by Dhan"), now)
+            self._failed(v, o, str(found.get("omsErrorDescription") or f"rejected by {broker.name}"), now)
         elif o["kind"] == "buy":
             v["note"] = (f"Bought {v['bought']} at {value / filled:.2f}" if filled
                          else "Not filled in time - not traded")
@@ -191,6 +209,7 @@ class Orders:
     def _failed(self, v, o, why, now):
         v["order"] = None
         v["fails"] += 1
+        v["swap"] = not v.get("swap")
         v["retry_at"] = type(now).fromtimestamp(now.timestamp() + min(60, 5 * v["fails"])).isoformat()
         what = {"buy": "Buy", "sell": "SELL", "stop": "STOP-LOSS"}[o["kind"]]
         v["note"] = f"{what} REJECTED: {why}"
@@ -199,11 +218,22 @@ class Orders:
         log.error("%s", v["note"])
 
     def _cancel(self, v, o, now):
-        """Ask Dhan to cancel; the next look settles whatever had filled by then."""
+        """Ask the broker to cancel; the next look settles whatever had filled by then."""
         if now.timestamp() - o.get("cancel_at", 0) < 5:
             return
         o["cancel_at"] = now.timestamp()
-        self.dhan.cancel(o["id"])
+        self.broker(v).cancel(o["id"])
+
+    @staticmethod
+    def _product(v, kind):
+        """
+        ICICI sells shares that are not yet in the demat account as BTST, and all others
+        as cash. A settlement holiday can shift the day, so a refused sell tries the other.
+        """
+        if v.get("broker") != "icici":
+            return {}
+        btst = kind != "buy" and v["days"] > 0 and (v["days"] == 1) != bool(v.get("swap"))
+        return {"product": "btst" if btst else "cash"}
 
     @staticmethod
     def _stop_price(t, v):
@@ -228,17 +258,21 @@ class Orders:
             trigger = self._stop_price(t, v)
             price = self._sl_limit(v, trigger)
         v["n"] += 1
-        o = v["order"] = {"kind": kind, "id": "", "ref": f"sqz{t['id']}-{now:%H%M%S}-{v['n']}", "qty": qty,
+        broker, code = self.broker(v), v.get("code", v["sid"])
+        o = v["order"] = {"kind": kind, "id": "", "code": code,
+                          "ref": f"sqz{t['id']}-{now:%H%M%S}-{v['n']}", "qty": qty,
                           "price": price, "trigger": trigger, "at": now.timestamp(), "filled": 0, "value": 0.0}
         self.store.save(t)                      # the reference is on disk before the order leaves
         try:
-            o["id"] = self.dhan.place(v["sid"], "BUY" if kind == "buy" else "SELL", qty,
-                                      "STOP_LOSS" if kind == "stop" else "LIMIT", price, trigger, o["ref"])
+            o["id"] = broker.place(code, "BUY" if kind == "buy" else "SELL", qty,
+                                   "STOP_LOSS" if kind == "stop" else "LIMIT", price, trigger, o["ref"],
+                                   **self._product(v, kind))
             if kind == "stop":
                 v["note"] = f"Holding {v['held']}, stop-loss at {trigger}"
         except DhanError as exc:
             if exc.uncertain:
-                v["note"] = f"CHECK DHAN: no answer to the {kind} order, looking it up"
+                o["why"] = str(exc)
+                v["note"] = f"CHECK {broker.name.upper()}: no clear answer to the {kind} order, looking it up"
             else:
                 self._failed(v, o, str(exc), now)
         self.store.save(t)

@@ -57,6 +57,8 @@ def norm(name):
 
 
 class Dhan:
+    name = "Dhan"
+
     def __init__(self, http=None, sleep=time.sleep):
         self.client_id = os.getenv("DHAN_CLIENT_ID", "").strip()
         self.http = http or httpx.Client(timeout=20)
@@ -255,6 +257,16 @@ class Dhan:
 
     def cancel(self, oid):
         self.call("DELETE", f"/orders/{oid}", lane="order", retries=1)
+
+    def ready(self):
+        return True                 # worker.py logs in by itself
+
+    def code(self, _symbol, sid):
+        return sid
+
+    def find(self, o):
+        """The order that was sent without an answer, by our own reference."""
+        return self.order(ref=o["ref"])
 
     def order(self, oid=None, ref=None):
         d = self.call("GET", f"/orders/{oid}" if oid else f"/orders/external/{ref}", lane="order", retries=2)

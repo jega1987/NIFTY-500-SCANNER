@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from config import cfg
+from dhan import DhanError
 
 PAGE = Path(__file__).with_name("dashboard.html")
 _wrong = []             # (time, address) of recent wrong PINs
@@ -46,8 +47,10 @@ def control(worker, req, who=""):
     if action == "real":
         if cfg.CAPITAL_PER_TRADE <= 0:
             return 400, "Set CAPITAL_PER_TRADE in the settings first"
+        if cfg.ORDER_BROKER == "icici" and not worker.icici.ready():
+            return 400, "Log in to ICICI first"
         worker.store.set("mode", "real")
-        return 200, "New signals will send real buy orders to Dhan"
+        return 200, f"New signals will send real buy orders to {'ICICI' if cfg.ORDER_BROKER == 'icici' else 'Dhan'}"
     if action == "kill":
         worker.store.set("paused", True)
         worker.store.set("close_all", True)
@@ -55,6 +58,14 @@ def control(worker, req, who=""):
     if action == "resume":
         worker.store.set("paused", False)
         return 200, "Signals are on again"
+    try:
+        if action == "icici_link":
+            return 200, worker.icici.login_url()
+        if action == "icici_login":
+            worker.icici.login(req.get("key", ""))
+            return 200, "Logged in to ICICI until midnight"
+    except DhanError as exc:
+        return 400, str(exc)
     return 400, "Unknown action"
 
 
@@ -87,7 +98,7 @@ def serve(worker):
 
         def do_POST(self):
             size = int(self.headers.get("Content-Length") or 0)
-            if (self.path != "/api/control" or size > 1000
+            if (self.path != "/api/control" or size > 2000
                     or self.headers.get("Content-Type", "").split(";")[0] != "application/json"):
                 return self.reply(400, b"{}")
             try:

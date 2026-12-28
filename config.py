@@ -53,6 +53,7 @@ DEFAULTS = dict(
     EXIT_TIME="15:20", MAX_HOLD_DAYS=2,
     MAX_SIGNALS_PER_DAY=5,          # best ranked first; 0 = no limit
     # --- real orders (the dashboard switch starts on Shadow) --------------
+    ORDER_BROKER="dhan",            # where new real trades go: dhan or icici (breeze.py)
     CAPITAL_PER_TRADE=0.0,          # rupees per trade; must be set before Real can be switched on
     LIVE_MAX_OPEN=5, LIVE_DAILY_LOSS_LIMIT=5000.0,
     LIVE_ENTRY_BUFFER_PCT=0.5, LIVE_ENTRY_WAIT_SEC=45,
@@ -77,6 +78,9 @@ class Config:
     def __init__(self, **overrides):
         for key, default in DEFAULTS.items():
             setattr(self, key, overrides.get(key, self._env(key, default)))
+        self.ORDER_BROKER = self.ORDER_BROKER.lower()
+        if self.ORDER_BROKER not in ("dhan", "icici"):
+            raise SystemExit(f"Setting ORDER_BROKER={self.ORDER_BROKER!r} must be dhan or icici")
 
     @staticmethod
     def _env(key, default):

@@ -29,10 +29,10 @@ input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8
  .grow{display:none}h1{width:100%}thead{display:none}tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 14px;padding:12px;border-top:1px solid var(--line)}tbody tr:first-child{border-top:0}td{border:0;padding:2px 0;text-align:left;white-space:normal}td::before{content:attr(data-l);display:block;color:var(--dim);font-size:12px}td.name,td.why{grid-column:1/-1}td.name{font-size:17px}td.name::before{display:none}td:empty{display:none}}
 </style></head><body>
 <header><div class="in"><div class="top"><h1>Nifty 500 squeeze scanner</h1><span id="mode" class="mode">Shadow</span><span class="grow"></span>
-<button id="switch">Switch to Real</button><button id="kill" class="stop">Kill switch</button></div>
+<button id="icici" hidden></button><button id="switch">Switch to Real</button><button id="kill" class="stop">Kill switch</button></div>
 <div class="tape" id="tape"></div>
 <nav role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="scanner">Scanner</button><button role="tab" id="t2" aria-selected="false" aria-controls="pnl">P&amp;L</button></nav></div></header>
-<main class="in"><div id="line">Loading</div><div id="error" role="alert"></div>
+<main class="in"><div id="line">Loading</div><div id="login" class="down" role="alert"></div><div id="error" role="alert"></div>
 <section id="scanner" role="tabpanel" aria-labelledby="t1">
 <h2>Signals</h2><p class="note">Results are in R: 1R is the distance from entry to the first stop. Older trades are in the P&amp;L tab.</p><div class="wrap" id="signals"></div>
 <h2>Ready to break out <span class="dim" id="readyn"></span></h2><p class="note" id="readynote"></p><div class="wrap" id="ready"></div><p><button id="more" hidden></button></p>
@@ -44,6 +44,7 @@ input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8
 <h2>Trades</h2><p class="note" id="pnlnote"></p><div class="wrap" id="book"></div></section>
 <footer>Ready to break out is a watchlist, not a buy list. Times are IST.</footer></main>
 <dialog id="ask"><form method="dialog"><p id="askText"></p><input id="pin" type="password" inputmode="numeric" autocomplete="off" aria-label="Admin PIN" placeholder="Admin PIN">
+<p id="keyHelp" hidden>1. <a id="keyLink" target="_blank" rel="noopener noreferrer">Open ICICI's login page</a> and sign in with the OTP.<br>2. The next page may show an error. Copy its whole address and paste it here.</p><input id="key" hidden autocomplete="off" aria-label="Address or session key" placeholder="Address or session key">
 <p id="askError" class="down" role="alert"></p><div class="row"><button value="no" type="button" id="no">Cancel</button><button id="yes">Confirm</button></div></form></dialog>
 <script>
 const $=id=>document.getElementById(id);let S=null,T=[],P=null,all=false,act=null,tab="scanner",book="shadow",span="month";
@@ -75,6 +76,8 @@ function draw(){const s=S.status,real=S.mode==="real",N=S.need;
  $("mode").textContent=real?"REAL ORDERS":"Shadow";$("mode").className="mode"+(real?" real":"");
  $("switch").textContent=real?"Switch to Shadow":"Switch to Real";$("kill").textContent=S.paused?"Resume signals":"Kill switch";
  $("line").textContent=[S.paused?"Signals paused":s.state,s.count?s.count+" stocks":"",s.unmapped.length?`not found at Dhan: ${s.unmapped.join(", ")}`:"",s.no_data.length?`no candles: ${s.no_data.join(", ")}`:""].filter(Boolean).join(" · ");
+ const b=S.broker;$("icici").hidden=!b.icici;$("icici").textContent=b.icici_ok?"ICICI: logged in":"ICICI login";
+ $("login").textContent=b.icici_needed?"Log in to ICICI: until then no real order can be sent, and open real positions have no stop-loss order.":"";
  $("error").textContent=s.error||"";tape();
  const st={OPEN:"Open",RUNNING:"T1 done"};
  table($("signals"),[["Stock","l"],["Time","l"],["Entry"],["Price now"],["Stop"],["T1"],["T2"],["T3"],["Score"],["Result"],["Status","l"],["Orders","l why"]],
@@ -102,7 +105,7 @@ function drawPnl(){if(!P||!S)return;seg("modes",[["shadow","Shadow"],["real","Re
  $("tiles").replaceChildren(tile("Closed P&L, "+SPANS.find(x=>x[0]===span)[1].toLowerCase(),rs(net),`${inR(sum(closed,t=>t.r))} from ${closed.length} closed trade${closed.length===1?"":"s"}`,tone(net),true),
   tile("Open P&L now",rs(live),`${open.length} open`,tone(live)),tile("Win rate",closed.length?Math.round(wins.length/closed.length*100)+"%":"–",`${wins.length} won, ${losses.length} lost`),
   tile("Average win",wins.length?rs(sum(wins,money)/wins.length):"–","Average loss "+(losses.length?rs(sum(losses,money)/losses.length):"–")));
- $("pnlnote").textContent=book==="real"?"Rupees paid and received at Dhan, before charges and taxes.":"Shadow trades, no money used. Rupees assume the amount above in each trade, before charges and taxes.";
+ $("pnlnote").textContent=book==="real"?"Rupees paid and received at the broker, before charges and taxes.":"Shadow trades, no money used. Rupees assume the amount above in each trade, before charges and taxes.";
  curve(closed);
  table($("book"),[["Stock","l"],["Opened","l"],["Closed","l"],["Entry"],["Exit / now"],["Result"],["P&L"],["Reason","l why"]],[...open,...closed].map(t=>[t.symbol,when(t.opened),t.closed?when(t.closed):"Open",n(t.entry),n(t.exit??t.ltp),[inR(t.r),tone(t.r)],[rs(money(t)),tone(money(t))],t.exit_reason||""]),book==="real"?"No real trades in this period.":"No shadow trades in this period.")}
 let pts=[];
@@ -125,12 +128,15 @@ async function loadPnl(){P=await get("/api/pnl");let a=null;try{a=localStorage.g
 let busy=false;async function ticks(){if(busy||document.hidden)return;busy=true;try{T=await get("/api/ticks");tape()}catch(e){}busy=false}
 function show(k){tab=k;$("scanner").hidden=k!=="scanner";$("pnl").hidden=k!=="pnl";$("t1").setAttribute("aria-selected",k==="scanner");$("t2").setAttribute("aria-selected",k==="pnl");if(k==="pnl")loadPnl().catch(()=>{$("error").textContent="The P&L did not load. Trying again."})}
 $("t1").onclick=()=>show("scanner");$("t2").onclick=()=>show("pnl");$("amt").oninput=()=>{try{localStorage.setItem("amount",$("amt").value)}catch(e){}drawPnl()};
-async function send(action,pin){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin})});const m=(await r.json()).message;return[r.ok,m]}
-function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value="";$("ask").showModal()}
-$("switch").onclick=()=>{if(!S)return;S.mode==="real"?ask("shadow","Stop sending real buy orders for new signals? Open real positions are still managed."):ask("real",`Send real buy orders to Dhan for new signals, up to ₹${n(S.capital)} each?`)};
+async function send(action,pin,key){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin,key})});const m=(await r.json()).message;return[r.ok,m]}
+function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value=$("key").value="";$("pin").hidden=false;$("key").hidden=$("keyHelp").hidden=true;$("ask").showModal()}
+$("icici").onclick=()=>ask("icici_link","Log in to ICICI for today. First enter the admin PIN.");
+$("switch").onclick=()=>{if(!S)return;S.mode==="real"?ask("shadow","Stop sending real buy orders for new signals? Open real positions are still managed."):ask("real",`Send real buy orders to ${S.broker.name} for new signals, up to ₹${n(S.capital)} each?`)};
 $("kill").onclick=()=>{if(!S)return;S.paused?ask("resume","Resume taking new signals?"):ask("kill","Close every open trade now, real and shadow, and stop new signals?")};
 $("no").onclick=()=>$("ask").close();
-$("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value);if(ok){$("ask").close();load()}else $("askError").textContent=m};
+$("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value,$("key").value);
+ if(ok&&act==="icici_link"){act="icici_login";$("askText").textContent="Log in to ICICI for today";$("askError").textContent="";$("keyLink").href=m;$("pin").hidden=true;$("key").hidden=$("keyHelp").hidden=false;$("key").focus();return}
+ if(ok){$("ask").close();load()}else $("askError").textContent=m};
 $("more").onclick=()=>{all=!all;draw()};addEventListener("resize",()=>{if(tab==="pnl")drawPnl()});document.addEventListener("visibilitychange",()=>{load();ticks()});
 tape();load();ticks();setInterval(load,5000);setInterval(ticks,1000);
 </script></body></html>
