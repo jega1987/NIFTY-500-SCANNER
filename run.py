@@ -94,6 +94,8 @@ def replay(day, dhan=None, members=None, out=print):
                 raise
             out(f"{sym}: {exc}")
             continue
+        if rules.tradable_price(df, day) is False:
+            continue
         boxes, busy = {}, None
         for mark in marks:
             upto = closed_by(df, mark)

@@ -117,7 +117,8 @@ class Worker:
         hour = self.last_hour(now)
         if OPEN < hour.time() < hhmm(cfg.LAST_SCAN) and self.queued_hour != hour and mark == self.last_mark:
             self.queued_hour = hour
-            self.queue = sorted(self.stocks, key=lambda s: s not in self.boxes)
+            self.queue = sorted((s for s, v in self.stocks.items() if not v.get("skip")),
+                                key=lambda s: s not in self.boxes)
         if self.queue:
             self.refresh_one(now)
             return 0
@@ -173,7 +174,8 @@ class Worker:
         self.plan_extras(now, fetch=False)
         self.note("Ready", error=None, unmapped=missing, no_data=sorted(
             s for s in self.stocks if len(self.frames.get(s, ())) == 0))
-        log.info("Ready: %d stocks, %d without candles", len(self.stocks), len(self.status["no_data"]))
+        log.info("Ready: %d stocks, %d skipped on price, %d without candles", len(self.stocks), self.skipped(),
+                 len(self.status["no_data"]))
 
     def load_vix(self, now):
         sid = self.indices.get(norm("INDIA VIX"))
@@ -214,17 +216,22 @@ class Worker:
         days = df["timestamp"].dt.normalize()
         turnover = float((df["close"] * df["volume"]).sum() / days.nunique() / 1e7)
         box = []
-        if df["close"].iloc[-1] >= cfg.MIN_STOCK_PRICE and turnover >= cfg.MIN_TURNOVER_CR:
+        # Out of the price range means no box, so no new buys. Open trades do not use the box.
+        skip = rules.tradable_price(df, now.date()) is False
+        if not skip and turnover >= cfg.MIN_TURNOVER_CR:
             box = rules.coil_boxes(df, next_open)
         with self.lock:
             self.frames[sym] = df
-            self.stocks[sym]["turnover"] = round(turnover, 1)
+            self.stocks[sym].update(turnover=round(turnover, 1), skip=skip)
             if box:
                 self.boxes[sym] = box
             else:
                 self.boxes.pop(sym, None)
             self.prices.setdefault(sym, float(df["close"].iloc[-1]))
         return df
+
+    def skipped(self):
+        return sum(bool(v.get("skip")) for v in self.stocks.values())
 
     def refresh_one(self, now):
         sym = self.queue.pop(0)
@@ -277,7 +284,7 @@ class Worker:
         for sym in late:
             self.store.decide(mark, sym, f"No {bar:%H:%M} candle from Dhan (no trades in it, or late)")
         self.note(error=None, last_scan=mark.isoformat(), scan={
-            "stocks": len(self.stocks), "coils": len(self.boxes), "above": len(above),
+            "stocks": len(self.stocks) - self.skipped(), "coils": len(self.boxes), "above": len(above),
             "passed": passed, "late": len(late), "secs": round(time.monotonic() - t0, 1)})
         self.plan_extras(mark)
 
@@ -521,7 +528,8 @@ class Worker:
     def view(self):
         today = self.clock().date().isoformat()
         with self.lock:
-            status = dict(self.status, vix=self.vix, count=len(self.stocks))
+            status = dict(self.status, vix=self.vix, count=len(self.stocks), skipped=self.skipped(),
+                          price_range=[cfg.MIN_STOCK_PRICE, cfg.MAX_STOCK_PRICE])
         ready = self.ready()
         return {"need": {"bars": cfg.MIN_SQUEEZE_BARS, "volume": cfg.VOLUME_MULT, "adx": cfg.ADX_THRESHOLD,
                          "score": cfg.MIN_COMPOSITE},

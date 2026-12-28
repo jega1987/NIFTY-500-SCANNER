@@ -494,3 +494,41 @@ def test_pnl_rows():
     w.store.save(trade(mode="real", ltp=110.0, live={"done": False, "bought": 5, "held": 5, "cash": -500.0}))
     real, shadow = w.pnl()["trades"]
     assert real["cash"] == 50.0 and real["bought"] == 5 and shadow["r"] == 1.2 and "cash" not in shadow
+
+
+# ---------------------------------------------------------- the price range
+def test_price_range_uses_the_previous_close():
+    f = pd.DataFrame({"timestamp": pd.to_datetime(["2026-12-24 15:25", "2026-12-28 09:15"]), "close": [79.99, 85.0]})
+    day = T0.date()
+    assert rules.tradable_price(f, day) is False
+    for close, ok in ((80.0, True), (8000.0, True), (8000.05, False)):
+        assert rules.tradable_price(f.assign(close=[close, 100.0]), day) is ok
+    assert rules.tradable_price(f.tail(1), day) is None
+
+
+def test_stocks_outside_the_price_range_are_not_scanned_but_open_trades_are_managed(monkeypatch):
+    days = pd.bdate_range("2026-12-07", "2026-12-28")
+    price = {"IDX": 100, "AAA": 100, "LOW": 40, "HIGH": 20000}
+    frames = {s: candles(days, p, .0003, i) for i, (s, p) in enumerate(price.items())}
+    now = [datetime(2026, 12, 28, 11, 0)]
+    monkeypatch.setattr(rules, "coil_boxes", lambda d5, n: [
+        {"hi": 1.0, "lo": .5, "bars": 8, "start": d5.timestamp.iloc[0], "current": True}])
+    asked = []
+    monkeypatch.setattr(rules, "check", lambda sym, d5: (asked.append(sym), (None, "no", {}))[1])
+    st = Store(":memory:")
+    st.save(trade(symbol="LOW", opened="2026-12-28T10:00:00", entry=60.0, sl=55.0, stop=55.0, tp1=70.0, tp2=80.0,
+                  tp3=90.0, ltp=60.0))
+    w = Worker(Market(frames, lambda: now[0]), st, clock=lambda: now[0], sleep=lambda s: None,
+               get_list=lambda: {s: "" for s in price if s != "IDX"})
+    w.start_day(now[0])
+    w.scan(datetime(2026, 12, 28, 11, 0))
+    assert set(asked) == {"AAA"} == set(w.boxes) and w.status["scan"]["stocks"] == 1
+    assert w.view()["status"]["skipped"] == 2 and w.view()["status"]["count"] == 3
+    w.poll(now[0])
+    t = st.trades()[0]
+    assert t["status"] == "CLOSED" and t["exit_reason"] == "Stop-loss"
+    now[0] = datetime(2026, 12, 28, 11, 20)
+    w.last_mark, w.next_poll = datetime(2026, 12, 28, 11, 20), float("inf")
+    w.queue, w.queued_hour = [], None
+    w.step()
+    assert "LOW" not in w.queue and "HIGH" not in w.queue and w.queued_hour

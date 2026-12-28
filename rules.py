@@ -27,6 +27,15 @@ def worth_checking(bars) -> bool:
     return False
 
 
+def tradable_price(d5, day):
+    """Is the last close before `day` inside the price range? None when there is no earlier candle."""
+    before = d5["close"][d5["timestamp"] < pd.Timestamp(day)]
+    if before.empty:
+        return None
+    close = float(before.iloc[-1])
+    return close >= cfg.MIN_STOCK_PRICE and (not cfg.MAX_STOCK_PRICE or close <= cfg.MAX_STOCK_PRICE)
+
+
 def coil_boxes(d5, next_open):
     """
     The boxes a 5-minute bar opening at `next_open` could be breaking: the
