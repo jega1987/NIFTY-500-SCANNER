@@ -111,8 +111,11 @@ class Dhan:
                             "DHAN_ACCESS_TOKEN")
         import pyotp
         totp = pyotp.TOTP(secret.replace(" ", ""))
-        if 30 - time.time() % 30 < 3:
-            self.sleep(3.5)
+        # A code used in the first or last seconds of its 30 is refused when the clocks differ slightly.
+        # The daily login starts at 08:45:00 exactly, when a new code has just begun.
+        at = time.time() % 30
+        if not 4 <= at <= 26:
+            self.sleep((4 - at) % 30)
         try:
             r = self.http.post(f"{AUTH}/app/generateAccessToken",
                                params={"dhanClientId": self.client_id, "pin": pin, "totp": totp.now()})
