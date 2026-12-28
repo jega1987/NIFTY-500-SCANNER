@@ -75,6 +75,17 @@ def test_trail_waits_for_a_bar_after_entry():
 # ------------------------------------------------------------ real orders
 class Exchange:
     """A small stand-in for Dhan's order book."""
+    name = "Dhan"
+
+    def ready(self):
+        return True
+
+    def code(self, symbol, sid):
+        return sid
+
+    def find(self, o):
+        return self.order(ref=o["ref"])
+
     def __init__(self):
         self.book, self.cash, self.fill, self.silent, self.reject = [], 1e6, True, False, None
 

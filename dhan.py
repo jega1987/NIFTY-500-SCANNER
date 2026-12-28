@@ -52,16 +52,41 @@ class DhanError(RuntimeError):
         return self.status == 0 or self.status >= 500
 
 
+def proxy_url():
+    p = os.getenv("ORDER_PROXY", "").strip()
+    return p if not p or "://" in p else "http://" + p
+
+
+class NoWay:
+    """In place of a client when ORDER_PROXY cannot be used: every order request fails, the scanner runs on."""
+    def request(self, *_a, **_kw):
+        raise httpx.ProxyError("ORDER_PROXY cannot be used")
+
+
+def order_client():
+    """The client for order requests: through ORDER_PROXY, or None when it is not set."""
+    proxy = proxy_url()
+    if not proxy:
+        return None
+    try:
+        return httpx.Client(timeout=20, proxy=proxy)
+    except Exception as exc:                # never shown: the address holds a password
+        log.error("ORDER_PROXY cannot be used (%s). It must look like http://user:password@address:port",
+                  type(exc).__name__)
+        return NoWay()
+
+
 def norm(name):
     return re.sub(r"[^A-Z0-9]", "", (name or "").upper().replace("&", "AND"))
 
 
 class Dhan:
+    name = "Dhan"
+
     def __init__(self, http=None, sleep=time.sleep):
         self.client_id = os.getenv("DHAN_CLIENT_ID", "").strip()
         self.http = http or httpx.Client(timeout=20)
-        proxy = os.getenv("ORDER_PROXY", "").strip()
-        self.order_http = httpx.Client(timeout=20, proxy=proxy) if proxy else self.http
+        self.order_http = order_client() or self.http
         self.sleep = sleep
         self.token = ""
         self.token_file = Path(cfg.DATA_DIR) / "token.json"
@@ -255,6 +280,16 @@ class Dhan:
 
     def cancel(self, oid):
         self.call("DELETE", f"/orders/{oid}", lane="order", retries=1)
+
+    def ready(self):
+        return True                 # worker.py logs in by itself
+
+    def code(self, _symbol, sid):
+        return sid
+
+    def find(self, o):
+        """The order that was sent without an answer, by our own reference."""
+        return self.order(ref=o["ref"])
 
     def order(self, oid=None, ref=None):
         d = self.call("GET", f"/orders/{oid}" if oid else f"/orders/external/{ref}", lane="order", retries=2)
