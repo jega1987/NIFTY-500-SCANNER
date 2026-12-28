@@ -75,7 +75,7 @@ function sector(r){if(!r.sector)return["No sector index","dim"];const d=el("span
 function draw(){const s=S.status,real=S.mode==="real",N=S.need;
  $("mode").textContent=real?"REAL ORDERS":"Shadow";$("mode").className="mode"+(real?" real":"");
  $("switch").textContent=real?"Switch to Shadow":"Switch to Real";$("kill").textContent=S.paused?"Resume signals":"Kill switch";
- $("line").textContent=[S.paused?"Signals paused":s.state,s.count?s.count+" stocks":"",s.unmapped.length?`not found at Dhan: ${s.unmapped.join(", ")}`:"",s.no_data.length?`no candles: ${s.no_data.join(", ")}`:""].filter(Boolean).join(" · ");
+ $("line").textContent=[S.paused?"Signals paused":s.state,s.count?(s.skipped?`${s.count-s.skipped} of ${s.count} stocks (${s.skipped} skipped: last close ${s.price_range[1]?`outside ₹${s.price_range[0].toLocaleString("en-IN")} to ₹${s.price_range[1].toLocaleString("en-IN")}`:`below ₹${s.price_range[0].toLocaleString("en-IN")}`})`:s.count+" stocks"):"",s.unmapped.length?`not found at Dhan: ${s.unmapped.join(", ")}`:"",s.no_data.length?`no candles: ${s.no_data.join(", ")}`:""].filter(Boolean).join(" · ");
  const b=S.broker;$("icici").hidden=!b.icici;$("icici").textContent=b.icici_ok?"ICICI: logged in":"ICICI login";
  $("login").textContent=b.icici_needed?"Log in to ICICI: until then no real order can be sent, and open real positions have no stop-loss order.":"";
  $("error").textContent=s.error||"";tape();

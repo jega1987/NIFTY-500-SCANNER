@@ -45,7 +45,7 @@ A volume at `/app/data` keeps the trade history. Do not push or change variables
 
 | | F&O scanner | Here |
 |---|---|---|
-| Stocks | up to 200 F&O stocks above Rs 200, and 3 indices | all Nifty 500 stocks |
+| Stocks | up to 200 F&O stocks above Rs 200, and 3 indices | Nifty 500 stocks whose previous close is Rs 80 to Rs 8,000 (`MIN_STOCK_PRICE`, `MAX_STOCK_PRICE`) |
 | Direction | CALL and PUT | buy only |
 | Traded | 1 lot of an option | shares, `CAPITAL_PER_TRADE` rupees each |
 | Open interest | scored 0.5 | scored 0.5, never fetched |
