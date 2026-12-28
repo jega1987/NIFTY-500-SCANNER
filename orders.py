@@ -42,9 +42,9 @@ class Orders:
     def __init__(self, dhan, store, icici=None):
         self.brokers, self.store = {"dhan": dhan, "icici": icici}, store
 
-    def broker(self, v=None):
-        """The broker of this trade, or of the next one."""
-        return self.brokers[v.get("broker", "dhan") if v else cfg.ORDER_BROKER]
+    def broker(self, v):
+        """The broker of this trade."""
+        return self.brokers[v.get("broker", "dhan")]
 
     # ------------------------------------------------------------- opening
     def refusal(self, active, today):
@@ -64,9 +64,11 @@ class Orders:
         v = t["live"]
         return v["cash"] + v["held"] * t["ltp"]
 
-    def open(self, t, sid, tick, active, now):
-        """Attach real orders to a new shadow trade."""
-        qty, broker, code = int(cfg.CAPITAL_PER_TRADE // t["entry"]), self.broker(), sid
+    def open(self, t, sid, tick, active, now, qty=None, name=None):
+        """Attach real orders to a new shadow trade. The order test gives its own quantity and broker."""
+        name = name or cfg.ORDER_BROKER
+        qty = int(cfg.CAPITAL_PER_TRADE // t["entry"]) if qty is None else qty
+        broker, code = self.brokers[name], sid
         why = self.refusal(active, now.date().isoformat())
         if not why and not broker.ready():
             why = f"Log in to {broker.name} first"
@@ -80,7 +82,7 @@ class Orders:
                     why = f"Funds Rs {funds:,.0f}, need Rs {need:,.0f}"
             except DhanError as exc:
                 why = f"{broker.name}: {exc}"
-        t["live"] = {"sid": sid, "broker": cfg.ORDER_BROKER, "code": code, "tick": tick, "days": 0,
+        t["live"] = {"sid": sid, "broker": name, "code": code, "tick": tick, "days": 0,
                      "want_qty": qty, "bought": 0, "held": 0, "sold": 0,
                      "cash": 0.0, "order": None, "n": 0, "fails": 0, "retry_at": "", "buy_sent": False,
                      "done": bool(why), "note": f"Not traded: {why}" if why else "Buying"}
@@ -244,16 +246,18 @@ class Orders:
         p = trigger * (1 - cfg.LIVE_SL_BUFFER_PCT / 100)
         return snap(p, tick_for(p, v["tick"]), up=False)
 
+    @staticmethod
+    def limit(kind, ltp, tick, fails=0):
+        """The limit price of a buy or a sell."""
+        steps = cfg.LIVE_EXIT_BUFFERS_PCT
+        p = ltp * (1 + cfg.LIVE_ENTRY_BUFFER_PCT / 100 if kind == "buy" else 1 - steps[min(fails, len(steps) - 1)] / 100)
+        return snap(p, tick_for(p, tick), up=kind == "buy")
+
     def _send(self, t, kind, qty, ltp, now):
         v = t["live"]
         trigger = 0.0
-        if kind == "buy":
-            p = ltp * (1 + cfg.LIVE_ENTRY_BUFFER_PCT / 100)
-            price = snap(p, tick_for(p, v["tick"]), up=True)
-        elif kind == "sell":
-            steps = cfg.LIVE_EXIT_BUFFERS_PCT
-            p = ltp * (1 - steps[min(v["fails"], len(steps) - 1)] / 100)
-            price = snap(p, tick_for(p, v["tick"]), up=False)
+        if kind != "stop":
+            price = self.limit(kind, ltp, v["tick"], v["fails"])
         else:
             trigger = self._stop_price(t, v)
             price = self._sl_limit(v, trigger)

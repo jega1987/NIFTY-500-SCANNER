@@ -26,7 +26,7 @@ import httpx
 
 from candles import now_ist
 from config import cfg
-from dhan import DhanError
+from dhan import DhanError, order_client
 
 log = logging.getLogger("breeze")
 API = "https://api.icicidirect.com/breezeapi/api/v1/"
@@ -60,8 +60,7 @@ class Breeze:
     def __init__(self, http=None, clock=now_ist, sleep=time.sleep):
         self.key = os.getenv("BREEZE_API_KEY", "").strip()
         self.secret = os.getenv("BREEZE_SECRET_KEY", "").strip()
-        proxy = os.getenv("ORDER_PROXY", "").strip()
-        self.http = http or httpx.Client(timeout=20, proxy=proxy or None)
+        self.http = http or order_client() or httpx.Client(timeout=20)
         self.clock, self.sleep = clock, sleep
         self.file = Path(cfg.DATA_DIR) / "icici_session.json"
         self.codes_file = Path(cfg.DATA_DIR) / "icici_codes.json"
@@ -92,12 +91,16 @@ class Breeze:
         token = d.get("session_token") if isinstance(d, dict) else None
         if not token:
             raise BreezeError("ICICI gave no session for this key", status=400)
+        self.adopt(token)
+        self.load_codes()
+
+    def adopt(self, token):
+        """Use a session that was opened today, here or on the page /icici."""
         self.session = {"day": self.clock().date().isoformat(), "key": self.key, "token": token}
         self._forget()
         self.file.parent.mkdir(parents=True, exist_ok=True)
         self.file.touch(mode=0o600)
         self.file.write_text(json.dumps(self.session))
-        self.load_codes()
 
     def _saved(self):
         try:
@@ -130,7 +133,7 @@ class Breeze:
         code, why = int(number(data.get("Status"))) or r.status_code, data.get("Error")
         if why or code >= 300 or r.status_code >= 300:
             why = str(why or f"ICICI answered {code}")
-            if "ip address" in why.lower():
+            if re.search(r"\bip\b", why, re.I):
                 code = 403                      # refused at the door, never an order
             raise BreezeError(why, status=code if code >= 400 else 500)
         return data.get("Success")
@@ -245,6 +248,10 @@ class Breeze:
         return number(d.get("allocated_equity")) - number(d.get("block_by_trade_equity"))
 
     # -------------------------------------------------------- reading orders
+    def orders_today(self):
+        self._list = None
+        return self._orders()
+
     def _forget(self):
         """An order is about to change, so look closely for the next minute."""
         self._list, self._busy_until = None, time.monotonic() + 60

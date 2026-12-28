@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
+import ordertest
 import rules
 import universe
 from breeze import Breeze
@@ -288,7 +289,7 @@ class Worker:
         setups.sort(key=lambda s: -(s["score"] + 0.1 * (s["bias"] or 0) - 0.1 * bool(s["meta"].get("adx_low"))))
         self.update_prices()
         now = self.clock()
-        today = len(self.store.trades(since=now.date().isoformat()))
+        today = sum(t.get("mode") != "test" for t in self.store.trades(since=now.date().isoformat()))
         for s in setups:
             levels, why = None, None
             if self.store.get("paused"):
@@ -436,17 +437,27 @@ class Worker:
                     rules.close(t, self.prices.get(t["symbol"], t["ltp"]), "Kill switch", now)
                     self.store.save(t)
             self.store.set("close_all", False)
+        wanted = self.store.get("test_buy")
+        if wanted:
+            self.store.set("test_buy", None)    # first, so that nothing can send it twice
+            ordertest.begin(self, wanted, now)
         for t in list(self.trades):
             sym = t["symbol"]
             ltp = self.prices.get(sym)
             held = sum(1 for d in self.sessions if d.isoformat() > t["opened"][:10])
-            if ltp and t["status"] != "CLOSED":
+            if t.get("mode") == "test":
+                t["ltp"] = ltp or t["ltp"]
+                if t["live"]:
+                    ordertest.advance(self, t, now, held)
+                else:                           # stopped before anything was sent
+                    rules.close(t, t["ltp"], "Order test", now)
+            elif ltp and t["status"] != "CLOSED":
                 t["ltp"] = ltp
                 rules.manage(t, ltp, now, self.trend(sym, now), held)
                 self.store.save(t)
             elif ltp:
                 t["ltp"] = ltp
-            if t.get("live"):
+            if t.get("live") and t.get("mode") != "test":
                 self.orders.sync(t, now, held)
             if t["status"] == "CLOSED" and not (t.get("live") and not t["live"]["done"]):
                 self.store.save(t)
@@ -499,6 +510,8 @@ class Worker:
         keep = ("id", "symbol", "opened", "closed", "status", "mode", "entry", "sl", "exit", "ltp", "r", "exit_reason")
         rows = []
         for t in self.store.trades():
+            if t.get("mode") == "test":
+                continue
             row, v = {k: t.get(k) for k in keep}, t.get("live")
             if v:                           # a real trade: rupees actually paid and received
                 row.update(bought=v["bought"], cash=round(v["cash"] + v["held"] * t["ltp"], 2), done=v["done"])
@@ -514,5 +527,6 @@ class Worker:
                          "score": cfg.MIN_COMPOSITE},
                 "now": self.clock().isoformat(timespec="seconds"), "status": status, "mode": self.mode(),
                 "paused": bool(self.store.get("paused")), "capital": cfg.CAPITAL_PER_TRADE,
-                "broker": self.broker_state(), "trades": self.store.trades()[:200], "ready": ready,
+                "broker": self.broker_state(), "ready": ready,
+                "trades": [t for t in self.store.trades() if t.get("mode") != "test"][:200],
                 "decisions": self.store.decisions(today)}

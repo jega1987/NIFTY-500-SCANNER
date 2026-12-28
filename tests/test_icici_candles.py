@@ -178,7 +178,9 @@ def test_page_needs_the_pin_and_never_shows_the_key(desk, monkeypatch):
         port = s.getsockname()[1]
     monkeypatch.setattr(ic.cfg, "PORT", port)
     monkeypatch.setattr(web, "Desk", lambda: ic.Desk(job.breeze))
-    threading.Thread(target=web.serve, args=(None,), daemon=True).start()
+    orders = type("Orders", (), {"token": None, "ready": lambda self: False,
+                                 "adopt": lambda self, token: setattr(self, "token", token)})()
+    threading.Thread(target=web.serve, args=(type("Worker", (), {"icici": orders})(),), daemon=True).start()
     base = f"http://127.0.0.1:{port}"
     with httpx.Client(transport=httpx.HTTPTransport(retries=5)) as c:
         assert "key" not in c.get(base + "/api/icici").text
@@ -186,6 +188,6 @@ def test_page_needs_the_pin_and_never_shows_the_key(desk, monkeypatch):
         r = c.post(base + "/icici/open", data={"pin": "24682468"})
         assert r.status_code == 303 and r.headers["location"].endswith("api_key=key")
         assert c.post(base + "/icici/session", data={"pin": "1", "pasted": "12345678"}).status_code == 403
-        assert job.breeze.token() is None
+        assert job.breeze.token() is None and orders.token is None
         assert c.post(base + "/icici/session", data={"pin": "24682468", "pasted": "12345678"}).status_code == 200
-        assert job.breeze.token() == "tok"
+        assert job.breeze.token() == "tok" == orders.token       # one login serves candles and orders
