@@ -191,8 +191,8 @@ class Worker:
             return True
         if self.next_holiday_check and now < self.next_holiday_check:
             return False
+        self.sessions = self.load_sessions(now)     # if this fails, it is asked again, not taken for a holiday
         self.next_holiday_check = now + timedelta(minutes=2 if now.time() < hhmm("10:00") else 30)
-        self.sessions = self.load_sessions(now)
         return self.sessions[-1:] == [now.date()]
 
     # ------------------------------------------------------------- candles

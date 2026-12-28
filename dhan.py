@@ -48,7 +48,8 @@ class DhanError(RuntimeError):
 
     @property
     def is_auth(self):
-        return self.code in AUTH_CODES or self.status == 401
+        # A token cancelled by a login elsewhere answers "Invalid Token", under other codes too.
+        return self.code in AUTH_CODES or self.status == 401 or "invalid token" in str(self).lower()
 
     @property
     def uncertain(self):
