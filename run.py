@@ -23,11 +23,10 @@ from store import Store
 from worker import Worker
 
 
-def start_backtest():
-    """The one-year backtest, in its own process. It does nothing once it has finished."""
-    if os.getenv("RAILWAY_ENVIRONMENT"):
-        subprocess.Popen([sys.executable, str(Path(__file__).with_name("backtest.py"))],
-                         env={**os.environ, "DATA_CALLS_PER_SEC": "2.5"})
+def start_download():
+    """The ICICI candle download and the backtest on it, in their own process."""
+    if os.getenv("RAILWAY_ENVIRONMENT") and os.getenv("BREEZE_API_KEY"):
+        subprocess.Popen([sys.executable, str(Path(__file__).with_name("icici_candles.py"))])
 
 
 def live():
@@ -36,7 +35,7 @@ def live():
     worker = Worker(Dhan(), Store(str(Path(cfg.DATA_DIR) / "scanner.db")))
     threading.Thread(target=worker.run, daemon=True).start()
     threading.Thread(target=Feed(worker).run, daemon=True).start()
-    start_backtest()
+    start_download()
     serve(worker)
 
 
