@@ -28,7 +28,7 @@ import time
 import warnings
 import zipfile
 import zlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, quote_plus, urlparse
 
@@ -196,10 +196,13 @@ def split(members, codes):
 
 
 class Job:
+    results = RESULTS
+
     def __init__(self, store, breeze, dhan=None, sleep=time.sleep):
         self.store, self.breeze, self.dhan, self.sleep = store, breeze, dhan, sleep
         self.refused = {}           # (symbol, first day) or symbol: times refused since the start
         self.ids = self.indices = None
+        self.biases = {}
 
     def show(self, part, state, problem=None):
         self.store.set("status " + part, {"state": state, "problem": problem})
@@ -349,7 +352,7 @@ class Job:
 
     def test(self):
         plan = self.plan()
-        path = Path(cfg.DATA_DIR) / RESULTS
+        path = Path(cfg.DATA_DIR) / self.results
         rows = []
         for text in path.read_text().splitlines() if path.exists() else []:
             try:
@@ -412,8 +415,6 @@ class Job:
             self.biases[name] = at
         return self.biases[name]
 
-    biases = {}
-
     def compare(self, plan):
         """Stocks loaded from both sources, candle by candle."""
         out = []
@@ -445,17 +446,64 @@ class Job:
                 rest = 120
             self.sleep(rest)
 
-    def run(self):
+    def prepare(self):
         while True:                         # the plan first, once, before the threads need it
             try:
                 self.plan()
                 break
             except Exception as exc:
                 log.exception("No plan yet")
-                self.show("icici", "Preparing", type(exc).__name__)
+                self.show("backtest", "Preparing", type(exc).__name__)
                 self.sleep(60)
+
+    def run(self):
+        self.prepare()
         for part, work in (("icici", self.icici), ("dhan", self.from_dhan)):
             threading.Thread(target=self.loop, args=(part, work), daemon=True).start()
+        self.loop("backtest", self.test)
+
+
+class EarlierYear(Job):
+    """
+    The year before the first backtest, all from Dhan: a check of what the first year
+    suggested, on days that played no part in it. Same stocks, sectors and settings.
+    """
+    results = "backtest-earlier.jsonl"
+
+    def __init__(self, store, dhan, base, sleep=time.sleep):
+        super().__init__(store, None, dhan, sleep)
+        self.base = base                    # the first year's plan
+
+    def plan(self):
+        p = self.store.get("plan")
+        if p:
+            return p
+        until = datetime.fromisoformat(self.base()["sessions"][GROUP])
+        begin, end = until - timedelta(days=365 + 45), until - timedelta(minutes=1)
+        token = self.dhan._saved()
+        if not token or not self.dhan._works(token):
+            raise Refused("waiting for the scanner's Dhan login")
+        _ids, indices = self.dhan.instruments()
+        nifty = backtest.history(self.dhan, indices[norm("NIFTY")], begin, end, index=True)
+        days = sorted(set(nifty["timestamp"].dt.date))
+        year = [d for d in days if d >= (until - timedelta(days=365)).date()]
+        before = [d for d in days if d < year[0]][-GROUP:]
+        if len(before) < GROUP or len(year) < 200:
+            raise Refused(f"only {len(before)} + {len(year)} trading days")
+        vix = self.dhan.daily_closes(indices[norm("INDIA VIX")], begin.date() - timedelta(days=300), end.date())
+        close = nifty.groupby(nifty["timestamp"].dt.date)["close"].last()
+        head = {**self.base()["head"], "start": str(year[0]), "end": str(year[-1]),
+                "vix": {str(d): rules.vix_percentile([c for x, c in vix if x < d]) for d in year},
+                "nifty": {str(k): float(v) for k, v in close.items()}}
+        p = {"head": head, "sessions": [str(d) for d in before + year], "icici": {}, "dhan": sorted(head["members"]),
+             "both": []}
+        self.store.set("plan", p)
+        log.info("Earlier year: %s to %s, %d trading days", year[0], year[-1], len(year))
+        return p
+
+    def run(self):
+        self.prepare()
+        threading.Thread(target=self.loop, args=("dhan", self.from_dhan), daemon=True).start()
         self.loop("backtest", self.test)
 
 
@@ -475,12 +523,15 @@ class Desk:
     """The scanner's side: the login page and the progress, over the same database."""
     def __init__(self, breeze=None):
         self.breeze = breeze or Breeze(Store(str(Path(cfg.DATA_DIR) / "candles.db")))
+        self.earlier = Store(str(Path(cfg.DATA_DIR) / "candles-earlier.db"))
 
     def status(self):
         store = self.breeze.store
         plan = store.get("plan")
         return {"parts": {p: store.get("status " + p, {"state": "Starting", "problem": None})
                           for p in ("icici", "dhan", "backtest")},
+                "earlier": {p: self.earlier.get("status " + p, {"state": "Starting", "problem": None})
+                            for p in ("dhan", "backtest")},
                 "logged_in": bool(self.breeze.token()), "calls_today": self.breeze.calls(),
                 "candles": store.run("SELECT COALESCE(SUM(n), 0) FROM chunk")[0][0],
                 "recheck": store.get("recheck", []), "compared": store.get("compared"),
@@ -511,4 +562,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
     logging.getLogger("httpx").setLevel(logging.WARNING)    # its request lines carry addresses
     shared = Store(str(Path(cfg.DATA_DIR) / "candles.db"))
-    Job(shared, Breeze(shared), Dhan()).run()
+    first = Job(shared, Breeze(shared), Dhan())
+    earlier = EarlierYear(Store(str(Path(cfg.DATA_DIR) / "candles-earlier.db")), Dhan(), first.plan)
+    threading.Thread(target=earlier.run, daemon=True).start()
+    first.run()

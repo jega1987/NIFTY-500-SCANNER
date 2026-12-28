@@ -109,8 +109,8 @@ def serve(worker):
                 self.reply(200, order_desk.page().encode(), "text/html")
             elif self.path == "/api/icici":
                 self.reply(200, json.dumps(desk.status()).encode())
-            elif self.path == "/api/icici/backtest":
-                done = Path(cfg.DATA_DIR) / "backtest-icici.jsonl"
+            elif self.path in ("/api/icici/backtest", "/api/earlier/backtest"):
+                done = Path(cfg.DATA_DIR) / ("backtest-icici.jsonl" if "icici" in self.path else "backtest-earlier.jsonl")
                 self.reply(200, done.read_bytes() if done.exists() else b"", "text/plain")
             else:
                 self.reply(404, b"{}")

@@ -73,7 +73,6 @@ def desk(monkeypatch, tmp_path):
     b = ic.Breeze(store, httpx.Client(transport=httpx.MockTransport(site)), sleep=lambda s: None)
     dhan = FakeDhan({"NOCODE": frames["CCC"], "HDFCBANK": frames["AAA"], "BIG": frames["BBB"], "BANK": frames["BANK"]})
     job = ic.Job(store, b, dhan, sleep=lambda s: None)
-    job.biases = {}
     return job, site, frames
 
 
@@ -167,6 +166,27 @@ def test_a_new_listing_needs_no_calls_before_its_first_day(desk):
     job.icici()
     job.icici()
     assert sum(c == "BBB" for c, _ in site.asked) == 3 and state(job, "icici") == "ICICI part finished"
+
+
+def test_the_earlier_year_ends_where_the_first_begins(desk, monkeypatch, tmp_path):
+    job, _, frames = desk
+    old = history(320, 7)
+    old["timestamp"] -= old["timestamp"].iloc[-1].normalize() - pd.Timestamp("2026-04-20")
+    monkeypatch.setattr(ic.cfg, "MIN_COMPOSITE", 0.7)
+    job.dhan.frames = {**dict.fromkeys(("NOCODE", "HDFCBANK", "BIG", "BANK", "NIFTY"), old)}
+    job.dhan.instruments = lambda: ({s: (s, 1) for s in ("NOCODE", "HDFCBANK", "BIG")},
+                                    {"NIFTYBANK": "BANK", "NIFTY": "NIFTY", "INDIAVIX": "VIX"})
+    job.dhan.daily_closes = lambda sid, a, b: [(d, 10.0 + i % 7) for i, d in enumerate(sorted(set(old["timestamp"].dt.date)))]
+    base = {**job.plan(), "sessions": ["2026-04-01"] * 65}
+    e = ic.EarlierYear(ic.Store(str(tmp_path / "e.db")), job.dhan, lambda: base, sleep=lambda s: None)
+    p = e.plan()
+    assert p["sessions"][-1] < "2026-04-01" and p["head"]["start"] == p["sessions"][13] >= "2025-04-01"
+    e.from_dhan()
+    e.test()
+    rows = [json.loads(x) for x in (tmp_path / e.results).read_text().splitlines()]
+    assert rows[0]["end"] == p["sessions"][-1] and "done" in rows[-1] and len(rows) == 5
+    assert all(p["head"]["start"] <= t["opened"][:10] <= rows[0]["end"] for r in rows[1:-1] for t in r["setups"])
+    assert e.biases is not job.biases and not (tmp_path / ic.RESULTS).exists()
 
 
 def test_page_needs_the_pin_and_never_shows_the_key(desk, monkeypatch):
