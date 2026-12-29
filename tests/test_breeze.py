@@ -48,6 +48,8 @@ class Icici:
         return self.say({"allocated_equity": 200000.0, "block_by_trade_equity": "50,000.0", "unallocated_balance": "9"})
 
     def POST_order(self, b):
+        if b["order_type"] != "limit":          # what ICICI answered on 29 Dec 2026
+            return self.say(None, "Invalid Market/Limit indicator:")
         assert b["user_remark"].isalnum() and b["stock_code"] == "ACMLTD" and b["exchange_code"] == "NSE"
         if b["action"] == "sell":
             days = (self.desk.now.date() - T0.date()).days
@@ -58,7 +60,7 @@ class Icici:
              "price": b["price"], "average_price": "0", "cancelled_quantity": "0", "pending_quantity": b["quantity"],
              "status": "Ordered", "user_remark": "", "order_datetime": f"{self.desk.now:%d-%b-%Y %H:%M}"}
         self.book.append(o)
-        if b["order_type"] == "limit" and self.fill:
+        if not b["stoploss"] and self.fill:
             self.execute(o)
         return self.say({"order_id": o["order_id"], "message": "placed", "user_remark": None})
 
@@ -73,7 +75,7 @@ class Icici:
 
     def PUT_order(self, b):
         o = next(o for o in self.book if o["order_id"] == b["order_id"])
-        assert b["order_type"] == "stoploss"
+        assert b["order_type"] == "limit" and float(b["stoploss"]) > 0
         o.update(stoploss=b["stoploss"], price=b["price"])
         return self.say({"message": "Successfully Modified the order", "order_id": b["order_id"]})
 
@@ -153,7 +155,7 @@ def test_trade_from_buy_to_t3(desk):
     desk.at(100)
     buy, stop = desk.bank.book
     assert (buy["action"], buy["quantity"], buy["product"], buy["price"]) == ("Buy", "500", "cash", "100.50")
-    assert (stop["order_type"], stop["stoploss"], stop["price"], stop["quantity"]) == ("stoploss", "98.00", "97.00", "500")
+    assert (stop["order_type"], stop["stoploss"], stop["price"], stop["quantity"]) == ("limit", "98.00", "97.00", "500")
     desk.at(103, steps=10)
     assert desk.live["held"] == 250 and [o["stoploss"] for o in desk.bank.working()] == ["100.00"]
     desk.at(104, steps=1)

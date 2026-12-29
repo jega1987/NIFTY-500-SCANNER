@@ -104,7 +104,7 @@ without `CAPITAL_PER_TRADE` or `ORDER_BROKER`.
 - **Check** sends no order. It shows whether the proxy works and which address orders leave from, today's login,
   funds, the order list, and ICICI's answer to cancelling an order that does not exist.
 - **Test with 1 share** uses real money. It shows the stock, quantity and highest price, and sends nothing until you
-  confirm with the PIN within 90 seconds. Then it buys 1 share, places the stop-loss order, cancels it and sells the
+  confirm with the PIN within 90 seconds. Then it buys 1 share, places the stop-loss order, moves it, cancels it and sells the
   share, with the same code as a signal's orders. It runs from 09:20 to 15:10 on trading days. If the sell is
   refused it keeps trying and the page says so; you can also sell the share by hand at ICICI.
 
