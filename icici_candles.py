@@ -507,6 +507,48 @@ class EarlierYear(Job):
         self.loop("backtest", self.test)
 
 
+def compare_entries(jobs, sleep=time.sleep):
+    """
+    The saved years again, with each way of entering (backtest.entries). One line per
+    stock in data/entries-<results file>; starts when a year's own backtest is done.
+    """
+    for job in jobs:
+        base, path = Path(cfg.DATA_DIR) / job.results, Path(cfg.DATA_DIR) / ("entries-" + job.results)
+        while not (base.exists() and '{"done"' in base.read_text()[-200:]):
+            sleep(60)
+        plan, rows = job.plan(), []
+        for text in path.read_text().splitlines() if path.exists() else []:
+            try:
+                rows.append(json.loads(text))
+            except ValueError:              # cut off by a restart: that stock runs again
+                pass
+        if any("done" in r for r in rows):
+            continue
+        s = plan["sessions"]
+        first, sessions = datetime.fromisoformat(s[GROUP]).date(), [datetime.fromisoformat(d).date() for d in s]
+        todo = job.ready(plan, {r["symbol"] for r in rows if "symbol" in r})
+        with open(path, "w") as out:
+            def line(x):
+                out.write(json.dumps(x, default=str) + "\n")
+                out.flush()
+            line({**plan["head"], "start": first, "end": s[-1]})
+            for r in rows:
+                if "symbol" in r:
+                    line(r)
+            log.info("Entries, %s: %d stocks", job.results, len(todo))
+            for sym, place in todo:
+                f = job.store.candles(place)
+                if f is None or f["timestamp"].iloc[-1].date() < first:
+                    line({"symbol": sym, "missing": "no candles"})
+                    continue
+                name = plan["head"]["sectors"].get(sym)
+                bias = job.bias("INDEX:" + name) if name else lambda mark: None
+                line({"symbol": sym, "data": backtest.quality(f, first), "entries": {
+                    how: backtest.test_stock(sym, f, first, sessions, bias, how) for how in ("5m", "confirm", "hour")}})
+            line({"done": now_ist().isoformat(timespec="seconds")})
+        log.info("Entries, %s: finished", job.results)
+
+
 PAGE = """<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>ICICI candles</title><style>body{font:16px/1.5 system-ui;max-width:34rem;margin:2rem auto;padding:0 1rem}
 input{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.3rem 0 1rem}
@@ -565,4 +607,5 @@ if __name__ == "__main__":
     first = Job(shared, Breeze(shared), Dhan())
     earlier = EarlierYear(Store(str(Path(cfg.DATA_DIR) / "candles-earlier.db")), Dhan(), first.plan)
     threading.Thread(target=earlier.run, daemon=True).start()
+    threading.Thread(target=compare_entries, args=([first, earlier],), daemon=True).start()
     first.run()
