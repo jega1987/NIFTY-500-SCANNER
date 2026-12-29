@@ -27,7 +27,7 @@ class Bank(Icici):
         return super().__call__(req)
 
     def POST_order(self, b):
-        if b["order_type"] == "stoploss" and self.refuse_sl:
+        if b["stoploss"] and self.refuse_sl:
             return self.say(None, "Stop loss not allowed")
         return super().POST_order(b)
 
@@ -51,6 +51,7 @@ def d(tmp_path, monkeypatch):
     d.w = Worker(feed, d.store, clock=lambda: d.now, icici=d.b)
     d.w.day, d.w.sessions = d.now.date(), [d.now.date()]
     d.w.stocks, d.w.prices = {"ACME": {"sid": "1", "tick": 0.05, "industry": "x"}}, {"ACME": 100.0}
+    d.w.priced_at = d.now
     d.page = OrderDesk(d.w)
     monkeypatch.setattr(ordertest, "STOCK", "ACME")
     d.b.login("12345678")
@@ -105,9 +106,10 @@ def test_one_share_round_trip_on_shadow_without_capital(d):
     assert d.page.post("/orders/confirm", {"offer": key})[0] == 200
     assert d.page.post("/orders/confirm", {"offer": key})[0] == 400         # one confirmation, one test
     run(d)
-    assert [(o["action"], o["order_type"], o["quantity"], o["status"]) for o in d.bank.book] == [
-        ("Buy", "limit", "1", "Executed"), ("Sell", "stoploss", "1", "Cancelled"), ("Sell", "limit", "1", "Executed")]
-    assert "It works" in d.page.page() and not d.w.trades and d.w.mode() == "shadow"
+    assert [(o["action"], o["stoploss"], o["quantity"], o["status"]) for o in d.bank.book] == [
+        ("Buy", "", "1", "Executed"), ("Sell", "97.45", "1", "Cancelled"), ("Sell", "", "1", "Executed")]
+    assert "It works" in d.page.page() and "ICICI shows: action Sell, order_type limit, price 96.00, stoploss 97.00" in d.page.page()
+    assert "Stop moved to 97.45" in d.page.page() and not d.w.trades and d.w.mode() == "shadow"
     assert d.w.view()["trades"] == [] and d.w.pnl()["trades"] == []
     json.dumps(d.w.view(), default=str)
 
@@ -118,6 +120,22 @@ def test_refused_stop_still_sells_the_share(d):
     run(d)
     assert [o["action"] for o in d.bank.book] == ["Buy", "Sell"] and not d.w.trades
     assert "Stop loss not allowed" in d.page.page() and "was not confirmed" in d.page.page()
+
+
+def test_a_stop_that_cannot_move_is_replaced(d):
+    d.page.post("/orders/confirm", {"offer": offer(d)[0]})
+    d.bank.fail["PUT", "order"] = "Modification not allowed"
+    run(d)
+    assert [o["status"] for o in d.bank.book] == ["Executed", "Cancelled", "Cancelled", "Executed"]
+    assert "could not be moved" in d.page.page() and not d.w.trades
+
+
+def test_an_ignored_trigger_is_named(d, monkeypatch):
+    place = d.bank.POST_order
+    monkeypatch.setattr(d.bank, "POST_order", lambda b: place({**b, "stoploss": ""}))
+    d.page.post("/orders/confirm", {"offer": offer(d)[0]})
+    run(d)
+    assert len(d.bank.book) == 2 and "ignored the trigger" in d.page.page() and not d.w.trades
 
 
 def test_unfilled_buy_is_cancelled(d):
@@ -145,6 +163,20 @@ def test_begin_checks_again(d, change):
         d.store.set("paused", True)
     run(d)
     assert not orders(d) and "Nothing was sent" in d.page.page() and d.store.get("test_buy") is None
+
+
+def test_a_stuck_scanner_takes_no_confirmation(d):
+    """29 Dec 2026: the worker slept after a refused Dhan login while the page said Confirmed."""
+    key, _ = offer(d)
+    d.now += timedelta(seconds=60)                  # no prices since then, the quote itself is still valid
+    code, page = d.page.post("/orders/confirm", {"offer": key})
+    assert code == 400 and "Nothing was sent" in page and "Dhan" in page and not d.store.get("test_buy")
+    assert d.page.post("/orders/quote", {"symbol": "ACME"})[0] == 400
+    run(d, 1)
+    assert d.page.post("/orders/confirm", {"offer": offer(d)[0]})[0] == 200
+    assert "not sent yet" in d.page.page()
+    run(d)
+    assert "not sent yet" not in d.page.page() and len(orders(d)) == 3
 
 
 def test_restart_in_the_middle_still_sells(d):

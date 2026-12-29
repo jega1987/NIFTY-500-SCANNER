@@ -222,11 +222,13 @@ class Breeze:
 
     # --------------------------------------------------------------- orders
     # Placing is never retried here: orders.py first looks up what happened.
-    def place(self, code, side, qty, kind, price, trigger, ref, product="cash"):
+    # A stop-loss order is a limit order with a trigger in "stoploss". Its documented order type "stoploss" was
+    # refused for shares on 29 Dec 2026: "Invalid Market/Limit indicator".
+    def place(self, code, side, qty, _kind, price, trigger, ref, product="cash"):
         self._forget()
         d = self._request("POST", "order", {
             "stock_code": code, "exchange_code": "NSE", "product": product, "action": side.lower(),
-            "order_type": "stoploss" if kind == "STOP_LOSS" else "limit", "quantity": str(int(qty)),
+            "order_type": "limit", "quantity": str(int(qty)),
             "price": f"{price:.2f}", "validity": "day", "stoploss": f"{trigger:.2f}" if trigger else "",
             "disclosed_quantity": "0", "expiry_date": "", "right": "", "strike_price": "",
             "user_remark": remark(ref)})
@@ -238,7 +240,7 @@ class Breeze:
         self._forget()
         try:
             self._request("PUT", "order", {
-                "order_id": oid, "exchange_code": "NSE", "order_type": "stoploss", "stoploss": f"{trigger:.2f}",
+                "order_id": oid, "exchange_code": "NSE", "order_type": "limit", "stoploss": f"{trigger:.2f}",
                 "quantity": str(int(qty)), "price": f"{price:.2f}", "validity": "day", "disclosed_quantity": "0"})
         except BreezeError as exc:
             if exc.status == 0:
@@ -284,6 +286,12 @@ class Breeze:
         """Only money allocated to Equity at ICICI can buy shares."""
         d = self._request("GET", "funds", {}) or {}
         return number(d.get("allocated_equity")) - number(d.get("block_by_trade_equity"))
+
+    def shown(self, oid):
+        """How ICICI itself lists an order, to see whether it understood the trigger."""
+        r = next((r for r in self._orders() if str(r.get("order_id")) == oid), {})
+        return ", ".join(f"{k} {r[k]}" for k in ("action", "order_type", "price", "stoploss", "SLTP_price", "status")
+                         if r.get(k) not in (None, "")) or "nothing"
 
     # -------------------------------------------------------- reading orders
     def orders_today(self):
