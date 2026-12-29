@@ -3,7 +3,7 @@ Checks that real orders can work at ICICI, on the page /orders. Every button nee
 
 check()   the proxy, its address, today's login, funds and the order list. It sends no order.
 quote()   what a 1-share test would do, for the owner to read and confirm.
-begin()   after that confirmation: buy 1 share, place its stop-loss order, cancel it, sell the share.
+begin()   after that confirmation: buy 1 share, place its stop-loss order, move it, cancel it, sell.
 
 The test runs through orders.py in the worker's own loop, exactly like a signal's real orders, and is saved
 at every step. It works while the scanner is on Shadow and needs neither CAPITAL_PER_TRADE nor ORDER_BROKER.
@@ -28,7 +28,7 @@ ROOM_PCT = 1.0                      # the confirmed price may be this far above 
 STOP_PCT = 3.0
 STALE_SEC = 45                      # prices older than this: the scanner is stuck, usually on its Dhan login
 CONFIRM_SEC, START_SEC = 90, 90     # to confirm a quote, and for the worker to act on it
-SETTLE_LOOKS = 3                    # the stop-loss order must be seen working this often
+SETTLE_LOOKS = 3                    # the stop-loss order must be seen working this often, before and after its move
 GIVE_UP_SEC = 180
 ADDRESS = "https://api.ipify.org"
 NO_ORDER = "20000101N000000000"     # an order number that cannot exist
@@ -136,7 +136,7 @@ def begin(w, req, now):
     t = {"symbol": sym, "mode": "test", "opened": now.isoformat(timespec="seconds"), "score": 0.0, "entry": ltp,
          "sl": stop, "stop": stop, "tp1": ltp * 2, "tp2": ltp * 2, "tp3": ltp * 2, "status": "OPEN", "tp1_hit": False,
          "tp2_hit": False, "open_part": 1.0, "realized_r": 0.0, "r": 0.0, "exit": None, "exit_reason": None,
-         "closed": None, "ltp": ltp, "live": None, "looks": 0, "stop_ok": None, "steps": []}
+         "closed": None, "ltp": ltp, "live": None, "looks": 0, "moved": False, "stop_ok": None, "steps": []}
     w.store.set("test_note", None)
     w.store.save(t)
     with w.lock:
@@ -147,12 +147,18 @@ def begin(w, req, now):
 
 
 def advance(w, t, now, days=0):
-    """One look at the test: sell once the stop-loss order was seen working, was refused, or time is up."""
+    """One look at the test: move the stop-loss order once it is seen working, then sell. Or sell if it is refused."""
     v, o = t["live"], t["live"]["order"]
     if t["status"] != "CLOSED":
         if o and o["kind"] == "stop" and o["id"]:
             t["looks"] += 1
-        if t["looks"] >= SETTLE_LOOKS:
+            if t["looks"] == SETTLE_LOOKS and not t.get("moved"):
+                try:
+                    t["steps"].append([f"{now:%H:%M:%S}", f"ICICI shows: {w.icici.shown(o['id'])}"])
+                except DhanError:
+                    pass
+                t["moved"], t["stop"] = True, t["stop"] * 1.005     # a trailing stop moves like this
+        if t["looks"] >= 2 * SETTLE_LOOKS:
             t["stop_ok"] = True
         elif v["held"] and not o and v["fails"]:
             t["stop_ok"] = False
@@ -178,8 +184,13 @@ def verdict(t):
         return "Running." if t["status"] != "CLOSED" else "Selling the share."
     if not v["bought"]:
         return "No share was bought."
+    notes = [n for _at, n in t["steps"]]
     if t["stop_ok"]:
-        return "It works: the buy, the stop-loss order, its cancellation and the sell all went through."
+        if any(n.startswith("Stop moved") for n in notes):
+            return "It works: the buy, the stop-loss order, moving it, cancelling it and the sell all went through."
+        return "The stop-loss order works, but it could not be moved. See the steps."
+    if any(n.startswith("Stop-loss filled") for n in notes):
+        return "The stop-loss order sold the share. If the price had not fallen to the stop, ICICI ignored the trigger."
     return "The buy and the sell went through, but the stop-loss order was not confirmed. See the steps."
 
 
@@ -236,7 +247,7 @@ class OrderDesk:
             return 200, PAGE.replace("__FRESH__", "").replace("__TOP__", f"""<h2>Confirm a real order</h2><ul>
 <li>Stock: <b>{e(sym)}</b> on NSE, last price Rs {q['ltp']:,.2f}</li><li>Quantity: <b>1 share</b></li>
 <li>Buy price: <b>at most Rs {q['max']:,.2f}</b></li></ul>
-<p>After the buy, a stop-loss order at Rs {q['stop']:,.2f} is placed and cancelled, then the share is sold near the market price.
+<p>After the buy, a stop-loss order at Rs {q['stop']:,.2f} is placed, moved up a little and cancelled, then the share is sold near the market price.
 It takes about a minute. ICICI's brokerage and charges come on top.</p>
 <form method="post" action="/orders/confirm"><input type="hidden" name="offer" value="{key}">{PIN}
 <button>Send the real order</button></form><p><a href="/orders">Cancel</a></p>""")

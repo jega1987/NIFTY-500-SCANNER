@@ -27,7 +27,7 @@ class Bank(Icici):
         return super().__call__(req)
 
     def POST_order(self, b):
-        if b["order_type"] == "stoploss" and self.refuse_sl:
+        if b["stoploss"] and self.refuse_sl:
             return self.say(None, "Stop loss not allowed")
         return super().POST_order(b)
 
@@ -106,9 +106,10 @@ def test_one_share_round_trip_on_shadow_without_capital(d):
     assert d.page.post("/orders/confirm", {"offer": key})[0] == 200
     assert d.page.post("/orders/confirm", {"offer": key})[0] == 400         # one confirmation, one test
     run(d)
-    assert [(o["action"], o["order_type"], o["quantity"], o["status"]) for o in d.bank.book] == [
-        ("Buy", "limit", "1", "Executed"), ("Sell", "stoploss", "1", "Cancelled"), ("Sell", "limit", "1", "Executed")]
-    assert "It works" in d.page.page() and not d.w.trades and d.w.mode() == "shadow"
+    assert [(o["action"], o["stoploss"], o["quantity"], o["status"]) for o in d.bank.book] == [
+        ("Buy", "", "1", "Executed"), ("Sell", "97.45", "1", "Cancelled"), ("Sell", "", "1", "Executed")]
+    assert "It works" in d.page.page() and "ICICI shows: action Sell, order_type limit, price 96.00, stoploss 97.00" in d.page.page()
+    assert "Stop moved to 97.45" in d.page.page() and not d.w.trades and d.w.mode() == "shadow"
     assert d.w.view()["trades"] == [] and d.w.pnl()["trades"] == []
     json.dumps(d.w.view(), default=str)
 
@@ -119,6 +120,22 @@ def test_refused_stop_still_sells_the_share(d):
     run(d)
     assert [o["action"] for o in d.bank.book] == ["Buy", "Sell"] and not d.w.trades
     assert "Stop loss not allowed" in d.page.page() and "was not confirmed" in d.page.page()
+
+
+def test_a_stop_that_cannot_move_is_replaced(d):
+    d.page.post("/orders/confirm", {"offer": offer(d)[0]})
+    d.bank.fail["PUT", "order"] = "Modification not allowed"
+    run(d)
+    assert [o["status"] for o in d.bank.book] == ["Executed", "Cancelled", "Cancelled", "Executed"]
+    assert "could not be moved" in d.page.page() and not d.w.trades
+
+
+def test_an_ignored_trigger_is_named(d, monkeypatch):
+    place = d.bank.POST_order
+    monkeypatch.setattr(d.bank, "POST_order", lambda b: place({**b, "stoploss": ""}))
+    d.page.post("/orders/confirm", {"offer": offer(d)[0]})
+    run(d)
+    assert len(d.bank.book) == 2 and "ignored the trigger" in d.page.page() and not d.w.trades
 
 
 def test_unfilled_buy_is_cancelled(d):
