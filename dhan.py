@@ -126,7 +126,10 @@ class Dhan:
         token = body.get("accessToken") if isinstance(body, dict) else None
         if not token:
             why = (body.get("message") or body.get("errorMessage")) if isinstance(body, dict) else ""
-            raise DhanError(f"Dhan login failed: {why or r.status_code}", "login")
+            # "Token can be generated once every 2 minutes": another bot has just logged in. Nothing is wrong
+            # with the PIN or the code, so this may be tried again soon.
+            soon = "every 2 minutes" in str(why).lower()
+            raise DhanError(f"Dhan login failed: {why or r.status_code}", "soon" if soon else "login")
         if not self._works(token):
             raise DhanError("Dhan rejected the new token", "login")
         self._save(token)

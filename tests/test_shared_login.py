@@ -70,3 +70,19 @@ def test_a_failed_calendar_check_is_not_a_holiday():
             w.traded_today(now)
     w.load_sessions = lambda at: [now.date()]
     assert w.traded_today(now)
+
+
+def test_a_login_refused_for_two_minutes_is_retried_soon(monkeypatch, tmp_path):
+    from dhan import Dhan
+    from worker import Worker
+    monkeypatch.setattr("dhan.cfg.DATA_DIR", str(tmp_path))
+    for k, v in (("DHAN_CLIENT_ID", "1"), ("DHAN_PIN", "1"), ("DHAN_TOTP_SECRET", "JBSWY3DPEHPK3PXP")):
+        monkeypatch.setenv(k, v)
+    for k in ("TOKEN_SHARE_URL", "DHAN_ACCESS_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    for text, wait in (("Token can be generated once every 2 minutes.", 125), ("Invalid PIN", 600)):
+        answer = type("R", (), {"status_code": 200, "json": lambda self, t=text: {"message": t}})()
+        d = Dhan(http=type("H", (), {"post": lambda self, *a, **k: answer})(), sleep=lambda s: None)
+        with pytest.raises(DhanError) as got:
+            d.login()
+        assert Worker.pause(got.value, 30) == wait

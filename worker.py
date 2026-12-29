@@ -66,18 +66,23 @@ class Worker:
                 log.error("%s", exc)
                 self.note(error=str(exc))
                 # A refused PIN or code is not repeated quickly: Dhan can lock the account.
-                self.sleep(600 if exc.code == "login" else 30 if self.day is None else 3)
+                self.sleep(self.pause(exc, 30 if self.day is None else 3))
                 if exc.is_auth and self.day:
                     try:
                         self.dhan.login()
                     except DhanError as again:
                         log.error("%s", again)
                         self.note(error=str(again))
-                        self.sleep(600 if again.code == "login" else 30)
+                        self.sleep(self.pause(again, 30))
             except Exception as exc:
                 log.exception("Unexpected error")
                 self.note(error=f"{type(exc).__name__}: {exc}")
                 self.sleep(10)
+
+    @staticmethod
+    def pause(exc, normal):
+        """Seconds to wait after a failure."""
+        return {"login": 600, "soon": 125}.get(exc.code, normal)
 
     def step(self):
         """Do the most urgent thing. Returns how long to rest afterwards."""
