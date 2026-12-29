@@ -101,7 +101,7 @@ class Dhan:
     def login(self):
         if not self.client_id:
             raise DhanError("DHAN_CLIENT_ID is not set")
-        if os.getenv("TOKEN_SHARE_URL", "").strip():
+        if self.shares():
             return self._borrow()
         for token in (os.getenv("DHAN_ACCESS_TOKEN", "").strip(), self._saved()):
             if token and self._works(token):
@@ -133,6 +133,11 @@ class Dhan:
         if not self._works(token):
             raise DhanError("Dhan rejected the new token", "login")
         self._save(token)
+
+    @staticmethod
+    def shares():
+        """Both settings are needed, so that a half-finished set-up does not stop the scanner."""
+        return all(os.getenv(k, "").strip() for k in ("TOKEN_SHARE_URL", "TOKEN_SHARE_SECRET"))
 
     def _borrow(self):
         """Use the token of the bot that owns the login; ask it to check its token if Dhan rejects it."""

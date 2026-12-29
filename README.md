@@ -33,7 +33,7 @@ The service builds from the `Dockerfile` on every push to `main`. In its Variabl
 | `HOST`, `PORT` | `0.0.0.0` and `8000` |
 
 A new Dhan login cancels the previous one, so bots on one Dhan account must share a login. With
-`TOKEN_SHARE_URL` set, the scanner takes its token from the bot at that address and never logs in itself.
+both set, the scanner takes its token from the bot at that address and never logs in itself.
 
 The dashboard has no login: anyone with the link can see it. The buttons need `ADMIN_PIN`.
 

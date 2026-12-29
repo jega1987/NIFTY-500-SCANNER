@@ -144,7 +144,7 @@ class Worker:
         began = now
         self.note("Logging in to Dhan")
         self.dhan.login()
-        log.info("Logged in to Dhan")
+        log.info("Logged in to Dhan%s", " with the shared login" if getattr(self.dhan, "shares", bool)() else "")
         self.note("Loading the Nifty 500 list")
         members = self.get_list()
         ids, self.indices = self.dhan.instruments()
