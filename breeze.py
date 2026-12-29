@@ -67,6 +67,7 @@ class Breeze:
         self.session, self.codes, self.codes_day = self._saved(), {}, None
         self._list, self._listed_at, self._busy_until, self._failed = None, 0.0, 0.0, (0.0, None)
         self._ours = set()
+        self.probed = None                  # (session token, worked, why, when) of the last connection check
 
     # ---------------------------------------------------------------- login
     def ready(self):
@@ -101,6 +102,43 @@ class Breeze:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         self.file.touch(mode=0o600)
         self.file.write_text(json.dumps(self.session))
+
+    def probe(self):
+        """Ask ICICI for the funds, to know that today's login still works. The amount is not kept."""
+        if not self.ready():
+            self.probed = None
+            return
+        token = self.session["token"]
+        try:
+            self.funds()
+            ok, why = True, ""
+        except DhanError as exc:
+            # The dashboard is public, so it gets a plain reason and not ICICI's own words.
+            ok, why = False, "ICICI is not answering" if exc.code == "network" else "ICICI refused the request"
+            log.warning("ICICI connection check failed: %s", exc)
+        self.probed = (token, ok, why, self.clock())
+
+    def link(self):
+        """{"state": off, checking, ok or bad, "why", "at"} for the dashboard."""
+        if not self.ready():
+            return {"state": "off", "why": "", "at": None}
+        p = self.probed
+        if not p or p[0] != self.session["token"]:
+            return {"state": "checking", "why": "", "at": None}
+        return {"state": "ok" if p[1] else "bad", "why": p[2], "at": p[3].isoformat(timespec="seconds")}
+
+    def watch(self):
+        """Check at once after a login, then every 5 minutes, or every minute while it fails."""
+        while True:
+            try:
+                link = self.link()
+                age = (self.clock() - self.probed[3]).total_seconds() if self.probed else 0
+                if link["state"] == "checking" or age >= {"ok": 300, "bad": 60}.get(link["state"], 1e9):
+                    self.probe()
+            except Exception:
+                log.exception("ICICI connection check stopped")
+                self.sleep(60)
+            self.sleep(3)
 
     def _saved(self):
         try:

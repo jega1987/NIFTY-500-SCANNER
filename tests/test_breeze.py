@@ -277,3 +277,29 @@ def test_dashboard_login_needs_the_pin(desk, monkeypatch):
     assert web.control(w, {"action": "icici_login", "pin": "4321", "key": "12345678"})[0] == 200
     assert web.control(w, {"action": "real", "pin": "4321"})[0] == 200
     web._wrong.clear()
+
+
+def test_connection_status_for_the_dashboard(monkeypatch, tmp_path):
+    from breeze import Breeze, BreezeError
+    monkeypatch.setattr(cfg, "DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BREEZE_API_KEY", "k")
+    monkeypatch.setenv("BREEZE_SECRET_KEY", "s")
+    now = [datetime(2026, 12, 29, 9, 0)]
+    b = Breeze(http=object(), clock=lambda: now[0])
+    b.probe()
+    assert b.link()["state"] == "off"
+    b.adopt("one")
+    assert b.link()["state"] == "checking"
+    monkeypatch.setattr(b, "funds", lambda: 123456.0)
+    b.probe()
+    assert b.link() == {"state": "ok", "why": "", "at": "2026-12-29T09:00:00"} and "123456" not in str(b.probed)
+
+    def refuse():
+        raise BreezeError("secret detail", status=401)
+    monkeypatch.setattr(b, "funds", refuse)
+    b.probe()
+    assert b.link()["state"] == "bad" and "secret" not in str(b.link())
+    b.adopt("two")                              # a new login is checked again
+    assert b.link()["state"] == "checking"
+    now[0] += timedelta(days=1)
+    assert b.link()["state"] == "off"

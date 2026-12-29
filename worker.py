@@ -495,7 +495,7 @@ class Worker:
         """For the page: who gets real orders, and whether an ICICI login is missing."""
         held = any(t.get("live") and not t["live"]["done"] and t["live"].get("broker") == "icici" for t in self.trades)
         uses, ok = cfg.ORDER_BROKER == "icici" or held, self.icici.ready()
-        return {"name": "ICICI" if cfg.ORDER_BROKER == "icici" else "Dhan", "icici": uses, "icici_ok": ok,
+        return {"name": "ICICI" if cfg.ORDER_BROKER == "icici" else "Dhan", "icici": uses, "icici_ok": ok, "link": self.icici.link(),
                 "icici_needed": not ok and (held or (cfg.ORDER_BROKER == "icici" and self.mode() == "real"))}
 
     def ready(self):

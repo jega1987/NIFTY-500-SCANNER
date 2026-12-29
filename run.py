@@ -36,6 +36,7 @@ def live():
     worker = Worker(Dhan(), Store(str(Path(cfg.DATA_DIR) / "scanner.db")))
     threading.Thread(target=worker.run, daemon=True).start()
     threading.Thread(target=Feed(worker).run, daemon=True).start()
+    threading.Thread(target=worker.icici.watch, daemon=True).start()
     start_download()
     serve(worker)
 
