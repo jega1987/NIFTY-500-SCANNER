@@ -125,8 +125,8 @@ on. Dhan is used with the scanner's saved token. Progress and the list of stocks
 results at `/api/icici/backtest`, one line per stock. Trading days, India VIX and sectors are taken from
 `data/backtest.jsonl`, the file of the first, Dhan-only backtest.
 
-The year before that is tested the same way, all from Dhan (`data/candles-earlier.db`), with results at
-`/api/earlier/backtest`.
+The three years before that are tested the same way, all from Dhan (`data/candles-earlier.db`, `-older1`, `-older2`),
+with results at `/api/earlier/backtest`, `/api/older1/backtest` and `/api/older2/backtest`.
 
 `python backtest.py` does it all with Dhan's candles; its results are at `/api/backtest`.
 

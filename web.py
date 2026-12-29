@@ -11,10 +11,13 @@ from urllib.parse import parse_qs, unquote
 
 from config import cfg
 from dhan import DhanError
-from icici_candles import Desk
+from icici_candles import RESULTS, YEARS, Desk
 from ordertest import OrderDesk
 from why import explain
 
+SAVED_RESULTS = {"/api/icici/backtest": RESULTS, "/api/entries/first": "entries-" + RESULTS,
+                 **{f"/api/{y}/backtest": f"backtest-{y}.jsonl" for y in YEARS},
+                 **{f"/api/entries/{y}": f"entries-backtest-{y}.jsonl" for y in YEARS}}
 PAGE = Path(__file__).with_name("dashboard.html")
 _wrong = []             # (time, address) of recent wrong PINs
 _guard = threading.Lock()
@@ -120,12 +123,8 @@ def serve(worker):
                 self.reply(200, order_desk.page().encode(), "text/html")
             elif self.path == "/api/icici":
                 self.reply(200, json.dumps(desk.status()).encode())
-            elif self.path in ("/api/entries/first", "/api/entries/earlier"):
-                name = "backtest-icici" if self.path.endswith("first") else "backtest-earlier"
-                done = Path(cfg.DATA_DIR) / f"entries-{name}.jsonl"
-                self.reply(200, done.read_bytes() if done.exists() else b"", "text/plain")
-            elif self.path in ("/api/icici/backtest", "/api/earlier/backtest"):
-                done = Path(cfg.DATA_DIR) / ("backtest-icici.jsonl" if "icici" in self.path else "backtest-earlier.jsonl")
+            elif self.path in SAVED_RESULTS:
+                done = Path(cfg.DATA_DIR) / SAVED_RESULTS[self.path]
                 self.reply(200, done.read_bytes() if done.exists() else b"", "text/plain")
             else:
                 self.reply(404, b"{}")

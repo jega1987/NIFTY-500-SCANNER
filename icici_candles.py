@@ -51,6 +51,7 @@ GROUP, GROUPS = 13, 20              # 13 sessions = 975 candles, one call; the f
 DAY_CALLS, GAP = 4950, 0.65
 ICICI_STOCKS = 240                  # 240 x 20 calls fit in one day
 RESULTS = "backtest-icici.jsonl"
+YEARS = ("earlier", "older1", "older2")    # the years before the first one, newest first
 
 
 class Refused(RuntimeError):
@@ -465,14 +466,12 @@ class Job:
 
 class EarlierYear(Job):
     """
-    The year before the first backtest, all from Dhan: a check of what the first year
+    The year before the one of `base`, all from Dhan: a check of what later years
     suggested, on days that played no part in it. Same stocks, sectors and settings.
     """
-    results = "backtest-earlier.jsonl"
-
-    def __init__(self, store, dhan, base, sleep=time.sleep):
+    def __init__(self, store, dhan, base, sleep=time.sleep, results="backtest-earlier.jsonl"):
         super().__init__(store, None, dhan, sleep)
-        self.base = base                    # the first year's plan
+        self.base, self.results = base, results     # base: the plan of the year after
 
     def plan(self):
         p = self.store.get("plan")
@@ -565,15 +564,15 @@ class Desk:
     """The scanner's side: the login page and the progress, over the same database."""
     def __init__(self, breeze=None):
         self.breeze = breeze or Breeze(Store(str(Path(cfg.DATA_DIR) / "candles.db")))
-        self.earlier = Store(str(Path(cfg.DATA_DIR) / "candles-earlier.db"))
+        self.years = {y: Store(str(Path(cfg.DATA_DIR) / f"candles-{y}.db")) for y in YEARS}
 
     def status(self):
         store = self.breeze.store
         plan = store.get("plan")
         return {"parts": {p: store.get("status " + p, {"state": "Starting", "problem": None})
                           for p in ("icici", "dhan", "backtest")},
-                "earlier": {p: self.earlier.get("status " + p, {"state": "Starting", "problem": None})
-                            for p in ("dhan", "backtest")},
+                **{y: {p: st.get("status " + p, {"state": "Starting", "problem": None}) for p in ("dhan", "backtest")}
+                   for y, st in self.years.items()},
                 "logged_in": bool(self.breeze.token()), "calls_today": self.breeze.calls(),
                 "candles": store.run("SELECT COALESCE(SUM(n), 0) FROM chunk")[0][0],
                 "recheck": store.get("recheck", []), "compared": store.get("compared"),
@@ -605,7 +604,10 @@ if __name__ == "__main__":
     logging.getLogger("httpx").setLevel(logging.WARNING)    # its request lines carry addresses
     shared = Store(str(Path(cfg.DATA_DIR) / "candles.db"))
     first = Job(shared, Breeze(shared), Dhan())
-    earlier = EarlierYear(Store(str(Path(cfg.DATA_DIR) / "candles-earlier.db")), Dhan(), first.plan)
-    threading.Thread(target=earlier.run, daemon=True).start()
-    threading.Thread(target=compare_entries, args=([first, earlier],), daemon=True).start()
+    jobs = [first]
+    for year in YEARS:
+        jobs.append(EarlierYear(Store(str(Path(cfg.DATA_DIR) / f"candles-{year}.db")), Dhan(), jobs[-1].plan,
+                                results=f"backtest-{year}.jsonl"))
+        threading.Thread(target=jobs[-1].run, daemon=True).start()
+    threading.Thread(target=compare_entries, args=(jobs,), daemon=True).start()
     first.run()
