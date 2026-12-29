@@ -7,12 +7,13 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 from config import cfg
 from dhan import DhanError
 from icici_candles import Desk
 from ordertest import OrderDesk
+from why import explain
 
 PAGE = Path(__file__).with_name("dashboard.html")
 _wrong = []             # (time, address) of recent wrong PINs
@@ -103,6 +104,9 @@ def serve(worker):
                 self.reply(200, PAGE.read_bytes(), "text/html")
             elif self.path == "/api/state":
                 self.reply(200, json.dumps(worker.view(), default=str).encode())
+            elif self.path.startswith("/api/why/"):
+                code, got = explain(worker, unquote(self.path[9:]).upper())
+                self.reply(code, json.dumps(got).encode())
             elif self.path == "/api/ticks":
                 self.reply(200, json.dumps(worker.ticks()).encode())
             elif self.path == "/api/pnl":

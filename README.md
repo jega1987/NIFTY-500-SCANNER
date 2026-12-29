@@ -35,6 +35,9 @@ The service builds from the `Dockerfile` on every push to `main`. In its Variabl
 A new Dhan login cancels the previous one, so bots on one Dhan account must share a login. With
 both set, the scanner takes its token from the bot at that address and never logs in itself.
 
+`/api/why/TIMKEN` (any stock on the list) shows after 15:35 what each rule said on every 5-minute bar of
+the last session, and what the live scan recorded.
+
 The dashboard has no login: anyone with the link can see it. The buttons need `ADMIN_PIN`.
 
 Nifty and Bank Nifty come tick by tick from Dhan's live feed (`feed.py`), and from the 10-second price
