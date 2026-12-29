@@ -10,7 +10,7 @@
 .mode{font-weight:650;font-size:13px;padding:3px 10px;border-radius:99px;border:1px solid var(--headdim)}.mode.real{background:#b3261e;border-color:#b3261e;color:#fff}
 button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 14px;cursor:pointer}button:hover{border-color:var(--accent)}
 button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button.stop{color:var(--down);font-weight:600}
-.tape{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 32px;padding:18px 0 14px}.tape .k{color:var(--headdim);font-size:13px}.tape .v{font-size:28px;font-weight:650;line-height:1.2;border-radius:6px;margin:0 -6px;padding:0 6px;width:fit-content}.tape .small{font-size:18px;line-height:1.85}
+.tape{display:grid;grid-template-columns:1.2fr 1.2fr .9fr 1.2fr 1fr;gap:12px 24px;padding:18px 0 14px}.tape .k{color:var(--headdim);font-size:13px}.tape .v{font-size:28px;font-weight:650;line-height:1.2;border-radius:6px;margin:0 -6px;padding:0 6px;width:fit-content}.tape .small{font-size:18px;line-height:1.85}
 .tape .s{font-size:14px;color:var(--headdim)}.tape .gu{color:#5fd39c}.tape .gd{color:#ff9d94}.v.fu{animation:fu .9s}.v.fd{animation:fd .9s}@keyframes fu{0%{background:#1d7a4f}}@keyframes fd{0%{background:#a3372f}}@media(prefers-reduced-motion:reduce){.v{animation:none!important}}
 nav{display:flex;gap:4px}nav button{background:none;border:0;border-radius:8px 8px 0 0;color:var(--headdim);padding:10px 18px;font-weight:600}nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 #line{padding-top:14px;color:var(--dim);font-size:14px}#error{color:var(--down)}.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
@@ -25,14 +25,14 @@ th{font-weight:550;color:var(--dim);font-size:13px;border-top:0}.l{text-align:le
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);max-width:380px}dialog p{margin:0 0 12px}
 input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);width:100%;margin-bottom:12px}
 .row{display:flex;gap:8px;justify-content:flex-end}footer{padding:24px 0;color:var(--dim);font-size:13px}[hidden]{display:none!important}
-@media(max-width:760px){.in{padding:0 14px}.tape{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}.tape .v{font-size:22px}.tape .small{font-size:16px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile.hero,.tile:last-child{grid-column:1/-1}
+@media(max-width:760px){.in{padding:0 14px}.tape{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}.tape .v{font-size:22px}.tape .small{font-size:16px}.tape>:last-child{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile.hero,.tile:last-child{grid-column:1/-1}
  .grow{display:none}h1{width:100%}thead{display:none}tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 14px;padding:12px;border-top:1px solid var(--line)}tbody tr:first-child{border-top:0}td{border:0;padding:2px 0;text-align:left;white-space:normal}td::before{content:attr(data-l);display:block;color:var(--dim);font-size:12px}td.name,td.why{grid-column:1/-1}td.name{font-size:17px}td.name::before{display:none}td:empty{display:none}}
 </style></head><body>
 <header><div class="in"><div class="top"><h1>Nifty 500 squeeze scanner</h1><span id="mode" class="mode">Shadow</span><span class="grow"></span>
-<button id="switch">Switch to Real</button><button id="kill" class="stop">Kill switch</button></div>
+<button id="icici" hidden></button><button id="switch">Switch to Real</button><button id="kill" class="stop">Kill switch</button></div>
 <div class="tape" id="tape"></div>
 <nav role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="scanner">Scanner</button><button role="tab" id="t2" aria-selected="false" aria-controls="pnl">P&amp;L</button></nav></div></header>
-<main class="in"><div id="line">Loading</div><div id="error" role="alert"></div>
+<main class="in"><div id="line">Loading</div><div id="login" class="down" role="alert"></div><div id="error" role="alert"></div>
 <section id="scanner" role="tabpanel" aria-labelledby="t1">
 <h2>Signals</h2><p class="note">Results are in R: 1R is the distance from entry to the first stop. Older trades are in the P&amp;L tab.</p><div class="wrap" id="signals"></div>
 <h2>Ready to break out <span class="dim" id="readyn"></span></h2><p class="note" id="readynote"></p><div class="wrap" id="ready"></div><p><button id="more" hidden></button></p>
@@ -42,8 +42,9 @@ input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8
 <label id="amtl" for="amt">Rupees per trade <input id="amt" type="number" min="1000" step="1000" inputmode="numeric"></label></div>
 <div class="tiles" id="tiles"></div><div class="chart" id="chart"><h3>Total closed P&amp;L by day</h3><svg id="svg" role="img" aria-label="Total closed P&amp;L by day; the table below has every trade"></svg><div id="tip" hidden></div></div>
 <h2>Trades</h2><p class="note" id="pnlnote"></p><div class="wrap" id="book"></div></section>
-<footer>Ready to break out is a watchlist, not a buy list. Times are IST.</footer></main>
+<footer>Ready to break out is a watchlist, not a buy list. Times are IST. <a href="/orders">ICICI order check</a></footer></main>
 <dialog id="ask"><form method="dialog"><p id="askText"></p><input id="pin" type="password" inputmode="numeric" autocomplete="off" aria-label="Admin PIN" placeholder="Admin PIN">
+<p id="keyHelp" hidden>1. <a id="keyLink" target="_blank" rel="noopener noreferrer">Open ICICI's login page</a> and sign in with the OTP.<br>2. The next page may show an error. Copy its whole address and paste it here.</p><input id="key" hidden autocomplete="off" aria-label="Address or session key" placeholder="Address or session key">
 <p id="askError" class="down" role="alert"></p><div class="row"><button value="no" type="button" id="no">Cancel</button><button id="yes">Confirm</button></div></form></dialog>
 <script>
 const $=id=>document.getElementById(id);let S=null,T=[],P=null,all=false,act=null,tab="scanner",book="shadow",span="month";
@@ -59,7 +60,7 @@ function table(box,heads,rows,empty){box.textContent="";if(!rows.length){box.app
  const b=t.createTBody();rows.forEach(r=>{const tr=b.insertRow();r.forEach((v,i)=>{const td=tr.insertCell(),[x,c]=Array.isArray(v)?v:[v,""],name=heads[i][0]==="Stock";
   td.className=[heads[i][1],c,name?"name":""].filter(Boolean).join(" ");td.dataset.l=heads[i][0];if(x instanceof Node)td.append(x);else if(name)td.append(el("b","",x));else td.textContent=x??""})});box.append(t)}
 
-function tape(){const box=$("tape");while(box.children.length<4){const d=el("div");d.append(el("div","k"),el("div","v"),el("div","s"));box.append(d)}
+function tape(){const box=$("tape");while(box.children.length<5){const d=el("div");d.append(el("div","k"),el("div","v"),el("div","s"));box.append(d)}
  [0,1].forEach(i=>{const t=T[i],[k,v,s]=box.children[i].children;k.textContent=(t?t.name:["Nifty 50","Bank Nifty"][i])+(t&&t.at?t.live?" · live":" · "+t.at.slice(11,16):"");
   if(!t||t.price==null){v.textContent="–";s.textContent="No price yet";return}
   const text=n(t.price),old=v.dataset.p;if(old&&+old!==t.price){v.classList.remove("fu","fd");void v.offsetWidth;v.classList.add(t.price>+old?"fu":"fd")}v.dataset.p=t.price;v.textContent=text;
@@ -67,14 +68,18 @@ function tape(){const box=$("tape");while(box.children.length<4){const d=el("div
   if(t.move&&t.live)s.append(el("span","",` · last tick ${sign(t.move,n)}`))});
  if(!S)return;const st=S.status,sc=st.scan,put=(i,a,b,c)=>{const[k,v,s]=box.children[i].children;v.className="v small";k.textContent=a;v.textContent=b;s.textContent=c};
  put(2,"India VIX",st.vix==null?"–":Math.round(st.vix)+"th percentile","Rank over 120 sessions");
- put(3,"Last scan",sc?st.last_scan.slice(11,16):"Not yet",sc?`${sc.coils} in a squeeze, ${sc.above} above the box, ${sc.passed} passed`:"First scan at 09:20 on a trading day")}
+ put(3,"Last scan",sc?st.last_scan.slice(11,16):"Not yet",sc?`${sc.coils} in a squeeze, ${sc.above} above the box, ${sc.passed} passed`:"First scan at 09:20 on a trading day");
+ const L=S.broker.link,[a,c]={ok:["✓ Connected","gu"],bad:["✗ Not working","gd"],checking:["Checking…",""],off:["✗ Not connected","gd"]}[L.state];
+ put(4,"ICICI Direct",a,L.state==="ok"?`Checked ${L.at.slice(11,16)}, login ends at midnight`:L.state==="bad"?`${L.why} at ${L.at.slice(11,16)}`:L.state==="off"?"Log in once each trading day":"Asking ICICI now");box.children[4].children[1].className="v small "+c}
 
 function checks(r){const c=r.checks,N=S.need;return[chip(null,"Waiting"),chip(r.bars>=N.bars,r.bars+"h"),c&&c.volume!=null?chip(c.volume_ok,c.volume.toFixed(2)+"x"):["–","dim"],c?chip(c.adx_ok,c.adx.toFixed(1)):["–","dim"],c?chip(c.score_ok,c.score.toFixed(2)):["–","dim"]]}
 function sector(r){if(!r.sector)return["No sector index","dim"];const d=el("span"),name=r.sector.replace(/^NIFTY /,"");d.append(chip(r.bias==null?null:r.bias>0?true:r.bias<0?false:null,r.bias==null?"No data":r.bias>0?"Up":r.bias<0?"Down":"Mixed"),` ${name} `);if(r.change!=null)d.append(el("span",tone(r.change),pct(r.change)));return d}
 function draw(){const s=S.status,real=S.mode==="real",N=S.need;
  $("mode").textContent=real?"REAL ORDERS":"Shadow";$("mode").className="mode"+(real?" real":"");
  $("switch").textContent=real?"Switch to Shadow":"Switch to Real";$("kill").textContent=S.paused?"Resume signals":"Kill switch";
- $("line").textContent=[S.paused?"Signals paused":s.state,s.count?s.count+" stocks":"",s.unmapped.length?`not found at Dhan: ${s.unmapped.join(", ")}`:"",s.no_data.length?`no candles: ${s.no_data.join(", ")}`:""].filter(Boolean).join(" · ");
+ $("line").textContent=[S.paused?"Signals paused":s.state,s.count?(s.skipped?`${s.count-s.skipped} of ${s.count} stocks (${s.skipped} skipped: last close ${s.price_range[1]?`outside ₹${s.price_range[0].toLocaleString("en-IN")} to ₹${s.price_range[1].toLocaleString("en-IN")}`:`below ₹${s.price_range[0].toLocaleString("en-IN")}`})`:s.count+" stocks"):"",s.unmapped.length?`not found at Dhan: ${s.unmapped.join(", ")}`:"",s.no_data.length?`no candles: ${s.no_data.join(", ")}`:""].filter(Boolean).join(" · ");
+ const b=S.broker;$("icici").hidden=b.link.state==="ok";$("icici").textContent=b.link.state==="bad"?"Log in to ICICI again":"Log in to ICICI";
+ $("login").textContent=b.icici_needed?"Log in to ICICI: until then no real order can be sent, and open real positions have no stop-loss order.":"";
  $("error").textContent=s.error||"";tape();
  const st={OPEN:"Open",RUNNING:"T1 done"};
  table($("signals"),[["Stock","l"],["Time","l"],["Entry"],["Price now"],["Stop"],["T1"],["T2"],["T3"],["Score"],["Result"],["Status","l"],["Orders","l why"]],
@@ -102,7 +107,7 @@ function drawPnl(){if(!P||!S)return;seg("modes",[["shadow","Shadow"],["real","Re
  $("tiles").replaceChildren(tile("Closed P&L, "+SPANS.find(x=>x[0]===span)[1].toLowerCase(),rs(net),`${inR(sum(closed,t=>t.r))} from ${closed.length} closed trade${closed.length===1?"":"s"}`,tone(net),true),
   tile("Open P&L now",rs(live),`${open.length} open`,tone(live)),tile("Win rate",closed.length?Math.round(wins.length/closed.length*100)+"%":"–",`${wins.length} won, ${losses.length} lost`),
   tile("Average win",wins.length?rs(sum(wins,money)/wins.length):"–","Average loss "+(losses.length?rs(sum(losses,money)/losses.length):"–")));
- $("pnlnote").textContent=book==="real"?"Rupees paid and received at Dhan, before charges and taxes.":"Shadow trades, no money used. Rupees assume the amount above in each trade, before charges and taxes.";
+ $("pnlnote").textContent=book==="real"?"Rupees paid and received at the broker, before charges and taxes.":"Shadow trades, no money used. Rupees assume the amount above in each trade, before charges and taxes.";
  curve(closed);
  table($("book"),[["Stock","l"],["Opened","l"],["Closed","l"],["Entry"],["Exit / now"],["Result"],["P&L"],["Reason","l why"]],[...open,...closed].map(t=>[t.symbol,when(t.opened),t.closed?when(t.closed):"Open",n(t.entry),n(t.exit??t.ltp),[inR(t.r),tone(t.r)],[rs(money(t)),tone(money(t))],t.exit_reason||""]),book==="real"?"No real trades in this period.":"No shadow trades in this period.")}
 let pts=[];
@@ -125,12 +130,15 @@ async function loadPnl(){P=await get("/api/pnl");let a=null;try{a=localStorage.g
 let busy=false;async function ticks(){if(busy||document.hidden)return;busy=true;try{T=await get("/api/ticks");tape()}catch(e){}busy=false}
 function show(k){tab=k;$("scanner").hidden=k!=="scanner";$("pnl").hidden=k!=="pnl";$("t1").setAttribute("aria-selected",k==="scanner");$("t2").setAttribute("aria-selected",k==="pnl");if(k==="pnl")loadPnl().catch(()=>{$("error").textContent="The P&L did not load. Trying again."})}
 $("t1").onclick=()=>show("scanner");$("t2").onclick=()=>show("pnl");$("amt").oninput=()=>{try{localStorage.setItem("amount",$("amt").value)}catch(e){}drawPnl()};
-async function send(action,pin){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin})});const m=(await r.json()).message;return[r.ok,m]}
-function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value="";$("ask").showModal()}
-$("switch").onclick=()=>{if(!S)return;S.mode==="real"?ask("shadow","Stop sending real buy orders for new signals? Open real positions are still managed."):ask("real",`Send real buy orders to Dhan for new signals, up to ₹${n(S.capital)} each?`)};
+async function send(action,pin,key){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin,key})});const m=(await r.json()).message;return[r.ok,m]}
+function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value=$("key").value="";$("pin").hidden=false;$("key").hidden=$("keyHelp").hidden=true;$("ask").showModal()}
+$("icici").onclick=()=>ask("icici_link","Log in to ICICI for today. First enter the admin PIN.");
+$("switch").onclick=()=>{if(!S)return;S.mode==="real"?ask("shadow","Stop sending real buy orders for new signals? Open real positions are still managed."):ask("real",`Send real buy orders to ${S.broker.name} for new signals, up to ₹${n(S.capital)} each?`)};
 $("kill").onclick=()=>{if(!S)return;S.paused?ask("resume","Resume taking new signals?"):ask("kill","Close every open trade now, real and shadow, and stop new signals?")};
 $("no").onclick=()=>$("ask").close();
-$("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value);if(ok){$("ask").close();load()}else $("askError").textContent=m};
+$("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value,$("key").value);
+ if(ok&&act==="icici_link"){act="icici_login";$("askText").textContent="Log in to ICICI for today";$("askError").textContent="";$("keyLink").href=m;$("pin").hidden=true;$("key").hidden=$("keyHelp").hidden=false;$("key").focus();return}
+ if(ok){$("ask").close();load()}else $("askError").textContent=m};
 $("more").onclick=()=>{all=!all;draw()};addEventListener("resize",()=>{if(tab==="pnl")drawPnl()});document.addEventListener("visibilitychange",()=>{load();ticks()});
 tape();load();ticks();setInterval(load,5000);setInterval(ticks,1000);
 </script></body></html>

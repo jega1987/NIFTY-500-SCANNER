@@ -53,13 +53,15 @@ DEFAULTS = dict(
     EXIT_TIME="15:20", MAX_HOLD_DAYS=2,
     MAX_SIGNALS_PER_DAY=5,          # best ranked first; 0 = no limit
     # --- real orders (the dashboard switch starts on Shadow) --------------
+    ORDER_BROKER="dhan",            # where new real trades go: dhan or icici (breeze.py)
     CAPITAL_PER_TRADE=0.0,          # rupees per trade; must be set before Real can be switched on
     LIVE_MAX_OPEN=5, LIVE_DAILY_LOSS_LIMIT=5000.0,
     LIVE_ENTRY_BUFFER_PCT=0.5, LIVE_ENTRY_WAIT_SEC=45,
     LIVE_SL_BUFFER_PCT=1.0,         # stop-loss order: limit this far below its trigger
     LIVE_EXIT_BUFFERS_PCT=[0.5, 1.0, 3.0, 6.0, 10.0], LIVE_EXIT_WAIT_SEC=10,
     # --- universe ---------------------------------------------------------
-    MIN_STOCK_PRICE=0.0,            # the F&O scanner used 200 (for option strikes)
+    MIN_STOCK_PRICE=80.0,           # by the previous session's close; outside this range: no new buys
+    MAX_STOCK_PRICE=8000.0,         # 0 = no upper limit
     MIN_TURNOVER_CR=0.0,            # average traded value per day, Rs crore
     NIFTY500_URLS=["https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
                    "https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv"],
@@ -77,6 +79,9 @@ class Config:
     def __init__(self, **overrides):
         for key, default in DEFAULTS.items():
             setattr(self, key, overrides.get(key, self._env(key, default)))
+        self.ORDER_BROKER = self.ORDER_BROKER.lower()
+        if self.ORDER_BROKER not in ("dhan", "icici"):
+            raise SystemExit(f"Setting ORDER_BROKER={self.ORDER_BROKER!r} must be dhan or icici")
 
     @staticmethod
     def _env(key, default):

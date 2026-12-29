@@ -56,6 +56,33 @@ def test_finds_what_a_bar_by_bar_check_finds(monkeypatch):
         assert got and got == bar_by_bar(df, sessions[days], sessions)
 
 
+def test_other_ways_of_entering_wait_for_the_hour(monkeypatch):
+    monkeypatch.setattr(cfg, "MIN_COMPOSITE", 0.0)
+    monkeypatch.setattr(cfg, "HARD_FAIL_FACTORS", ["direction", "squeeze"])
+    monkeypatch.setattr(cfg, "GAP_FILTER", False)
+    n = {"confirm": 0, "hour": 0}
+    for seed in (5, 11):
+        df = history(60, seed)
+        day = sorted(set(df["timestamp"].dt.date))[20]
+        start = df["timestamp"].dt.normalize() + pd.Timedelta(hours=9, minutes=15)
+        hour = start + (df["timestamp"] - start) // pd.Timedelta(hours=1) * pd.Timedelta(hours=1)
+        closes = df.groupby(hour)["close"].last()
+        five = [(df["timestamp"][i] + pd.Timedelta(minutes=5), x["hi"]) for i, x in backtest.entries("X", df, day, "5m")]
+        # By hand: an hour with a signal is bought at its close when that is above the box of a signal in it.
+        want = {h + pd.Timedelta(hours=1) for h, c in closes.items()
+                if any(h < m <= h + pd.Timedelta(hours=1) and c > hi for m, hi in five)}
+        got = [df["timestamp"][i] + pd.Timedelta(minutes=5) for i, _x in backtest.entries("X", df, day, "confirm")]
+        assert set(got) == {w for w in want if w.time() <= datetime(2026, 1, 1, 15, 30).time()} and len(got) == len(set(got))
+        n["confirm"] += len(got)
+        for i, x in backtest.entries("X", df, day, "hour"):
+            h = hour[i]
+            before = closes[closes.index < h]
+            assert df["timestamp"][i] == h + pd.Timedelta(minutes=55)
+            assert closes[h] > x["hi"] >= before.iloc[-1]       # the first 1-hour close above the box
+            n["hour"] += 1
+    assert min(n.values()) > 3, n
+
+
 class Market:
     def __init__(self, frames, now):
         self.frames, self.now, self.fail = frames, now, 1

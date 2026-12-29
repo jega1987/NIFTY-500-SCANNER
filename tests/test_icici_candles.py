@@ -139,6 +139,23 @@ def test_both_sources_together_match_the_same_candles_tested_directly(desk, monk
     assert job.store.get("compared")[0]["worst_pct"] == 0
 
 
+def test_entries_are_compared_once_a_year_is_done(desk, monkeypatch, tmp_path):
+    job, _, _ = desk
+    monkeypatch.setattr(ic.cfg, "MIN_COMPOSITE", 0.7)
+    job.breeze.login("12345678")
+    for work in (job.from_dhan, job.icici, job.test):
+        work()
+    ic.compare_entries([job], sleep=lambda s: pytest.fail("waited"))
+    path = tmp_path / ("entries-" + ic.RESULTS)
+    rows = [json.loads(x) for x in path.read_text().splitlines()]
+    live = {r["symbol"]: r["setups"] for r in results(tmp_path) if "setups" in r}
+    assert {r["symbol"]: r["entries"]["5m"] for r in rows[1:-1]} == live and "done" in rows[-1]
+    path.write_text("\n".join(path.read_text().splitlines()[:3]) + '\n{"symb')       # a restart in the middle
+    ic.compare_entries([job], sleep=lambda s: None)
+    again = [json.loads(x) for x in path.read_text().splitlines()]
+    assert sorted(r["symbol"] for r in again[1:-1]) == sorted(live) and "done" in again[-1]
+
+
 def test_a_price_jump_in_icici_is_tested_on_dhan_candles(desk, tmp_path):
     job, site, frames = desk
     f = frames["AAA"].copy()
@@ -198,7 +215,9 @@ def test_page_needs_the_pin_and_never_shows_the_key(desk, monkeypatch):
         port = s.getsockname()[1]
     monkeypatch.setattr(ic.cfg, "PORT", port)
     monkeypatch.setattr(web, "Desk", lambda: ic.Desk(job.breeze))
-    threading.Thread(target=web.serve, args=(None,), daemon=True).start()
+    orders = type("Orders", (), {"token": None, "ready": lambda self: False,
+                                 "adopt": lambda self, token: setattr(self, "token", token)})()
+    threading.Thread(target=web.serve, args=(type("Worker", (), {"icici": orders})(),), daemon=True).start()
     base = f"http://127.0.0.1:{port}"
     with httpx.Client(transport=httpx.HTTPTransport(retries=5)) as c:
         assert "key" not in c.get(base + "/api/icici").text
@@ -206,6 +225,6 @@ def test_page_needs_the_pin_and_never_shows_the_key(desk, monkeypatch):
         r = c.post(base + "/icici/open", data={"pin": "24682468"})
         assert r.status_code == 303 and r.headers["location"].endswith("api_key=key")
         assert c.post(base + "/icici/session", data={"pin": "1", "pasted": "12345678"}).status_code == 403
-        assert job.breeze.token() is None
+        assert job.breeze.token() is None and orders.token is None
         assert c.post(base + "/icici/session", data={"pin": "24682468", "pasted": "12345678"}).status_code == 200
-        assert job.breeze.token() == "tok"
+        assert job.breeze.token() == "tok" == orders.token       # one login serves candles and orders

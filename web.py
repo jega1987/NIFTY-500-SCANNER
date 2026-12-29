@@ -10,7 +10,9 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from config import cfg
+from dhan import DhanError
 from icici_candles import Desk
+from ordertest import OrderDesk
 
 PAGE = Path(__file__).with_name("dashboard.html")
 _wrong = []             # (time, address) of recent wrong PINs
@@ -48,8 +50,10 @@ def control(worker, req, who=""):
     if action == "real":
         if cfg.CAPITAL_PER_TRADE <= 0:
             return 400, "Set CAPITAL_PER_TRADE in the settings first"
+        if cfg.ORDER_BROKER == "icici" and not worker.icici.ready():
+            return 400, "Log in to ICICI first"
         worker.store.set("mode", "real")
-        return 200, "New signals will send real buy orders to Dhan"
+        return 200, f"New signals will send real buy orders to {'ICICI' if cfg.ORDER_BROKER == 'icici' else 'Dhan'}"
     if action == "kill":
         worker.store.set("paused", True)
         worker.store.set("close_all", True)
@@ -57,11 +61,21 @@ def control(worker, req, who=""):
     if action == "resume":
         worker.store.set("paused", False)
         return 200, "Signals are on again"
+    try:
+        if action == "icici_link":
+            return 200, worker.icici.login_url()
+        if action == "icici_login":
+            worker.icici.login(req.get("key", ""))
+            return 200, "Logged in to ICICI until midnight"
+    except DhanError as exc:
+        return 400, str(exc)
     return 400, "Unknown action"
 
 
 def serve(worker):
-    desk = Desk()
+    desk, order_desk = Desk(), OrderDesk(worker)
+    if desk.breeze.token() and not worker.icici.ready():
+        worker.icici.adopt(desk.breeze.token())     # one ICICI login a day serves candles and orders
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, body, kind="application/json", goto=None):
@@ -91,25 +105,37 @@ def serve(worker):
                 self.reply(200, done.read_bytes() if done.exists() else b"", "text/plain")
             elif self.path == "/icici":
                 self.reply(200, desk.page().encode(), "text/html")
+            elif self.path == "/orders":
+                self.reply(200, order_desk.page().encode(), "text/html")
             elif self.path == "/api/icici":
                 self.reply(200, json.dumps(desk.status()).encode())
+            elif self.path in ("/api/entries/first", "/api/entries/earlier"):
+                name = "backtest-icici" if self.path.endswith("first") else "backtest-earlier"
+                done = Path(cfg.DATA_DIR) / f"entries-{name}.jsonl"
+                self.reply(200, done.read_bytes() if done.exists() else b"", "text/plain")
             elif self.path in ("/api/icici/backtest", "/api/earlier/backtest"):
                 done = Path(cfg.DATA_DIR) / ("backtest-icici.jsonl" if "icici" in self.path else "backtest-earlier.jsonl")
                 self.reply(200, done.read_bytes() if done.exists() else b"", "text/plain")
             else:
                 self.reply(404, b"{}")
 
-        def icici(self, size):
+        def form(self, size):
             form = {k: v[0] for k, v in parse_qs(self.rfile.read(size).decode("utf-8", "replace")).items()}
             no = pin_problem(form.get("pin", ""), self.headers.get("X-Real-IP") or self.client_address[0])
+            if self.path.startswith("/orders/"):
+                code, page = (no[0], order_desk.page(f'<p class="note">{no[1]}.</p>')) if no else order_desk.post(self.path, form)
+                return self.reply(code, page.encode(), "text/html")
             code, page, goto = (no[0], desk.page(no[1] + "."), None) if no else desk.post(self.path, form)
+            if self.path == "/icici/session" and code == 200:
+                worker.icici.adopt(desk.breeze.token())
             self.reply(code, page.encode(), "text/html", goto)
 
         def do_POST(self):
             size = int(self.headers.get("Content-Length") or 0)
-            if self.path in ("/icici/open", "/icici/session") and size <= 4000:
-                return self.icici(size)
-            if (self.path != "/api/control" or size > 1000
+            if size <= 4000 and self.path in ("/icici/open", "/icici/session", "/orders/check", "/orders/quote",
+                                              "/orders/confirm"):
+                return self.form(size)
+            if (self.path != "/api/control" or size > 2000
                     or self.headers.get("Content-Type", "").split(";")[0] != "application/json"):
                 return self.reply(400, b"{}")
             try:

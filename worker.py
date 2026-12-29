@@ -16,8 +16,10 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
+import ordertest
 import rules
 import universe
+from breeze import Breeze
 from candles import closed_by, hhmm, merge, now_ist
 from config import cfg
 from dhan import DhanError, norm
@@ -28,9 +30,10 @@ OPEN, CLOSE = hhmm("09:15"), hhmm("15:30")
 
 
 class Worker:
-    def __init__(self, dhan, store, clock=now_ist, sleep=time.sleep, get_list=universe.nifty500):
+    def __init__(self, dhan, store, clock=now_ist, sleep=time.sleep, get_list=universe.nifty500, icici=None):
         self.dhan, self.store, self.clock, self.sleep, self.get_list = dhan, store, clock, sleep, get_list
-        self.orders = Orders(dhan, store)
+        self.icici = icici or Breeze(clock=clock)
+        self.orders = Orders(dhan, store, self.icici)
         self.lock = threading.RLock()       # guards what the dashboard reads
         self.day = self.ready_day = None
         self.stocks, self.frames, self.boxes, self.prices = {}, {}, {}, {}
@@ -114,7 +117,8 @@ class Worker:
         hour = self.last_hour(now)
         if OPEN < hour.time() < hhmm(cfg.LAST_SCAN) and self.queued_hour != hour and mark == self.last_mark:
             self.queued_hour = hour
-            self.queue = sorted(self.stocks, key=lambda s: s not in self.boxes)
+            self.queue = sorted((s for s, v in self.stocks.items() if not v.get("skip")),
+                                key=lambda s: s not in self.boxes)
         if self.queue:
             self.refresh_one(now)
             return 0
@@ -170,7 +174,8 @@ class Worker:
         self.plan_extras(now, fetch=False)
         self.note("Ready", error=None, unmapped=missing, no_data=sorted(
             s for s in self.stocks if len(self.frames.get(s, ())) == 0))
-        log.info("Ready: %d stocks, %d without candles", len(self.stocks), len(self.status["no_data"]))
+        log.info("Ready: %d stocks, %d skipped on price, %d without candles", len(self.stocks), self.skipped(),
+                 len(self.status["no_data"]))
 
     def load_vix(self, now):
         sid = self.indices.get(norm("INDIA VIX"))
@@ -211,17 +216,22 @@ class Worker:
         days = df["timestamp"].dt.normalize()
         turnover = float((df["close"] * df["volume"]).sum() / days.nunique() / 1e7)
         box = []
-        if df["close"].iloc[-1] >= cfg.MIN_STOCK_PRICE and turnover >= cfg.MIN_TURNOVER_CR:
+        # Out of the price range means no box, so no new buys. Open trades do not use the box.
+        skip = rules.tradable_price(df, now.date()) is False
+        if not skip and turnover >= cfg.MIN_TURNOVER_CR:
             box = rules.coil_boxes(df, next_open)
         with self.lock:
             self.frames[sym] = df
-            self.stocks[sym]["turnover"] = round(turnover, 1)
+            self.stocks[sym].update(turnover=round(turnover, 1), skip=skip)
             if box:
                 self.boxes[sym] = box
             else:
                 self.boxes.pop(sym, None)
             self.prices.setdefault(sym, float(df["close"].iloc[-1]))
         return df
+
+    def skipped(self):
+        return sum(bool(v.get("skip")) for v in self.stocks.values())
 
     def refresh_one(self, now):
         sym = self.queue.pop(0)
@@ -274,7 +284,7 @@ class Worker:
         for sym in late:
             self.store.decide(mark, sym, f"No {bar:%H:%M} candle from Dhan (no trades in it, or late)")
         self.note(error=None, last_scan=mark.isoformat(), scan={
-            "stocks": len(self.stocks), "coils": len(self.boxes), "above": len(above),
+            "stocks": len(self.stocks) - self.skipped(), "coils": len(self.boxes), "above": len(above),
             "passed": passed, "late": len(late), "secs": round(time.monotonic() - t0, 1)})
         self.plan_extras(mark)
 
@@ -286,7 +296,7 @@ class Worker:
         setups.sort(key=lambda s: -(s["score"] + 0.1 * (s["bias"] or 0) - 0.1 * bool(s["meta"].get("adx_low"))))
         self.update_prices()
         now = self.clock()
-        today = len(self.store.trades(since=now.date().isoformat()))
+        today = sum(t.get("mode") != "test" for t in self.store.trades(since=now.date().isoformat()))
         for s in setups:
             levels, why = None, None
             if self.store.get("paused"):
@@ -434,18 +444,28 @@ class Worker:
                     rules.close(t, self.prices.get(t["symbol"], t["ltp"]), "Kill switch", now)
                     self.store.save(t)
             self.store.set("close_all", False)
+        wanted = self.store.get("test_buy")
+        if wanted:
+            self.store.set("test_buy", None)    # first, so that nothing can send it twice
+            ordertest.begin(self, wanted, now)
         for t in list(self.trades):
             sym = t["symbol"]
             ltp = self.prices.get(sym)
-            if ltp and t["status"] != "CLOSED":
+            held = sum(1 for d in self.sessions if d.isoformat() > t["opened"][:10])
+            if t.get("mode") == "test":
+                t["ltp"] = ltp or t["ltp"]
+                if t["live"]:
+                    ordertest.advance(self, t, now, held)
+                else:                           # stopped before anything was sent
+                    rules.close(t, t["ltp"], "Order test", now)
+            elif ltp and t["status"] != "CLOSED":
                 t["ltp"] = ltp
-                held = sum(1 for d in self.sessions if d.isoformat() > t["opened"][:10])
                 rules.manage(t, ltp, now, self.trend(sym, now), held)
                 self.store.save(t)
             elif ltp:
                 t["ltp"] = ltp
-            if t.get("live"):
-                self.orders.sync(t, now)
+            if t.get("live") and t.get("mode") != "test":
+                self.orders.sync(t, now, held)
             if t["status"] == "CLOSED" and not (t.get("live") and not t["live"]["done"]):
                 self.store.save(t)
                 with self.lock:
@@ -471,6 +491,13 @@ class Worker:
     def mode(self):
         return self.store.get("mode", "shadow")
 
+    def broker_state(self):
+        """For the page: who gets real orders, and whether an ICICI login is missing."""
+        held = any(t.get("live") and not t["live"]["done"] and t["live"].get("broker") == "icici" for t in self.trades)
+        uses, ok = cfg.ORDER_BROKER == "icici" or held, self.icici.ready()
+        return {"name": "ICICI" if cfg.ORDER_BROKER == "icici" else "Dhan", "icici": uses, "icici_ok": ok, "link": self.icici.link(),
+                "icici_needed": not ok and (held or (cfg.ORDER_BROKER == "icici" and self.mode() == "real"))}
+
     def ready(self):
         """Stocks inside a qualifying box, nearest to an upside breakout first."""
         out = []
@@ -490,6 +517,8 @@ class Worker:
         keep = ("id", "symbol", "opened", "closed", "status", "mode", "entry", "sl", "exit", "ltp", "r", "exit_reason")
         rows = []
         for t in self.store.trades():
+            if t.get("mode") == "test":
+                continue
             row, v = {k: t.get(k) for k in keep}, t.get("live")
             if v:                           # a real trade: rupees actually paid and received
                 row.update(bought=v["bought"], cash=round(v["cash"] + v["held"] * t["ltp"], 2), done=v["done"])
@@ -499,11 +528,13 @@ class Worker:
     def view(self):
         today = self.clock().date().isoformat()
         with self.lock:
-            status = dict(self.status, vix=self.vix, count=len(self.stocks))
+            status = dict(self.status, vix=self.vix, count=len(self.stocks), skipped=self.skipped(),
+                          price_range=[cfg.MIN_STOCK_PRICE, cfg.MAX_STOCK_PRICE])
         ready = self.ready()
         return {"need": {"bars": cfg.MIN_SQUEEZE_BARS, "volume": cfg.VOLUME_MULT, "adx": cfg.ADX_THRESHOLD,
                          "score": cfg.MIN_COMPOSITE},
                 "now": self.clock().isoformat(timespec="seconds"), "status": status, "mode": self.mode(),
                 "paused": bool(self.store.get("paused")), "capital": cfg.CAPITAL_PER_TRADE,
-                "trades": self.store.trades()[:200], "ready": ready,
+                "broker": self.broker_state(), "ready": ready,
+                "trades": [t for t in self.store.trades() if t.get("mode") != "test"][:200],
                 "decisions": self.store.decisions(today)}

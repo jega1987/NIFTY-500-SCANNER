@@ -10,6 +10,7 @@ A line holds every bar on which a stock passed its own checks, with the outcome
 of a trade opened there. The rules that compare stocks (sector, VIX, 5 signals a
 day, one trade per stock) are applied afterwards, from the values recorded here.
 """
+import copy
 import json
 import logging
 import os
@@ -25,10 +26,11 @@ import pandas as pd
 
 import rules
 import universe
-from candles import completed, hhmm, merge, now_ist
+from candles import completed, hhmm, merge, now_ist, resample
 from config import DEFAULTS, cfg
 from dhan import Dhan, DhanError, norm
-from indicators import breakout_states, compression_setups
+from filters import FilterEngine
+from indicators import atr, breakout_states, compression_setups
 from run import follow
 
 log = logging.getLogger("backtest")
@@ -81,8 +83,93 @@ def candidates(df):
     return np.flatnonzero(up & loud.to_numpy() & scanned.to_numpy())
 
 
-def test_stock(sym, df, first_day, sessions, bias=lambda mark: None):
-    """Every bar from `first_day` on which `sym` gave a buy setup, with its outcome."""
+def last_atrs(d5):
+    """The 5-minute, 15-minute and 1-hour ATR after the last bar of `d5`, as rules.check() takes them."""
+    df = d5.tail(cfg.CHECK_BARS).reset_index(drop=True)
+
+    def last(frame):
+        return float(atr(frame, cfg.ATR_LENGTH).iloc[-1]) if len(frame) >= cfg.ATR_LENGTH + 2 else None
+    five = last(df)
+    return {"atr5": round(five, 2) if five else None, "atr15": last(resample(df, "15m")),
+            "atr60": last(resample(df, "60m"))}
+
+
+def hour_check(sym, d5):
+    """
+    rules.check() with everything measured on 1-hour candles: the breakout is the
+    first 1-hour close above the box, and volume, ADX, RSI, sweep and swing are the
+    1-hour candle's. The first hour's volume is compared with earlier first hours.
+    """
+    bars = completed(d5, "60m")
+    if not rules.worth_checking(bars):
+        return None, "No squeeze in memory", {}
+    hourly = copy.copy(cfg)
+    hourly.BREAKOUT_VALID_BARS = 0
+    t, last = bars["timestamp"], bars["timestamp"].iloc[-1]
+    base = None
+    if last.time() == hhmm("09:15"):
+        same = bars["volume"][(t.dt.time == last.time()) & (t < last)].tail(cfg.OPEN_BASELINE_DAYS)
+        base = float(same.mean()) if len(same) >= cfg.OPEN_BASELINE_MIN_DAYS else None
+    res = FilterEngine(hourly).apply_all(bars, htf=resample(d5.tail(cfg.CHECK_BARS), cfg.HTF_TIMEFRAME), oi=None,
+                                         symbol=sym, sqz_df=bars, vol_baseline=base)
+    meta = {**res.meta, "scores": res.scores}
+    if not res.passed or res.direction != "LONG":
+        return None, res.reason, meta
+    return {"symbol": sym, "score": res.scores["composite"], "bar_time": d5["timestamp"].iloc[-1],
+            "hi": res.meta["squeeze_high"], "lo": res.meta["squeeze_low"], "meta": meta}, "PASSED", meta
+
+
+def entries(sym, df, first_day, how):
+    """
+    [(position of the last closed 5-minute bar, setup)] for one way of entering:
+      "5m"      the live rule: a 5-minute close above the box that passes every check
+      "confirm" the same signal, bought only once its 1-hour candle has closed above the box
+      "hour"    hour_check(): no 5-minute signal needed
+    """
+    ts, out, seen = df["timestamp"], [], set()
+    at = {t: i for i, t in enumerate(ts)}
+
+    def upto(i):
+        return df.iloc[max(0, i + 1 - cfg.HISTORY_BARS):i + 1]
+    if how == "hour":
+        bars = completed(df, "60m")
+        up = np.zeros(len(bars), dtype=bool)
+        if len(bars) >= max(cfg.BB_LENGTH, cfg.KC_LENGTH):
+            for _n, on, dur, _f in compression_setups(bars, cfg):
+                st = breakout_states(bars, bars, on, dur, cfg.MIN_SQUEEZE_BARS, cfg.COIL_MEMORY_BARS, 0,
+                                     cfg.SQUEEZE_RANGE_MAX_BARS)
+                up |= ((st["state"] == "breakout") & (st["side"] > 0)).to_numpy()
+        for t in bars["timestamp"][up]:
+            i = at.get(t + pd.Timedelta(minutes=55))
+            if i is None or t.date() < first_day or (t + pd.Timedelta(hours=1)).time() > hhmm(cfg.LAST_SCAN):
+                continue
+            setup = hour_check(sym, upto(i))[0]
+            if setup:
+                out.append((i, {**setup, **last_atrs(upto(i)), "bar_close": float(df["close"][i])}))
+        return out
+    for i in candidates(df):
+        if ts[i].date() < first_day:
+            continue
+        if how == "confirm":
+            start = ts[i].normalize() + pd.Timedelta(hours=9, minutes=15)
+            end = start + ((ts[i] - start) // pd.Timedelta(hours=1) + 1) * pd.Timedelta(hours=1)
+            j = at.get(end - pd.Timedelta(minutes=5))
+            if j is None or j in seen:      # no candle at the hour's end, or already bought there
+                continue
+        setup = rules.check(sym, upto(i))[0]
+        if setup and how == "confirm":
+            if df["close"][j] <= setup["hi"]:
+                continue
+            seen.add(j)
+            out.append((j, {**setup, **last_atrs(upto(j)), "bar_close": float(df["close"][j]),
+                            "bar_time": ts[j], "signal_at": str(ts[i] + pd.Timedelta(minutes=5))}))
+        elif setup:
+            out.append((i, setup))
+    return out
+
+
+def test_stock(sym, df, first_day, sessions, bias=lambda mark: None, how="5m"):
+    """Every buy setup of `sym` from `first_day`, with its outcome. `how`: see entries()."""
     df = df.reset_index(drop=True)
     ts, trails, found = df["timestamp"], {}, []
 
@@ -91,13 +178,10 @@ def test_stock(sym, df, first_day, sessions, bias=lambda mark: None):
         if key not in trails:
             trails[key] = rules.trail(d5)
         return trails[key]
-    for i in candidates(df):
-        mark = ts[i] + pd.Timedelta(minutes=5)
+    for i, setup in entries(sym, df, first_day, how):
+        mark, meta = ts[i] + pd.Timedelta(minutes=5), setup["meta"]
         # The scanner enters at the live price just after the bar: the next bar's open.
         if mark.date() < first_day or i + 1 >= len(df) or ts[i + 1].date() != mark.date():
-            continue
-        setup, _why, meta = rules.check(sym, df.iloc[max(0, i + 1 - cfg.HISTORY_BARS):i + 1])
-        if not setup:
             continue
         levels, _why = rules.price(setup, float(df["open"][i + 1]))
         if not levels:
@@ -108,7 +192,8 @@ def test_stock(sym, df, first_day, sessions, bias=lambda mark: None):
         found.append({k: t[k] for k in ("opened", "entry", "sl", "tp1", "sl_pct", "sl_basis", "score", "status",
                                         "closed", "exit", "exit_reason", "r", "tp1_hit", "tp2_hit", "adx", "rsi",
                                         "vol_ratio", "coil_bars", "box_hi", "box_lo")}
-                     | {"adx_low": meta.get("adx_low"), "bias": bias(mark)})
+                     | {"adx_low": meta.get("adx_low"), "bias": bias(mark)}
+                     | ({"signal_at": setup["signal_at"]} if "signal_at" in setup else {}))
     return found
 
 
