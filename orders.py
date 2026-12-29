@@ -47,6 +47,10 @@ class Orders:
         return self.brokers[v.get("broker", "dhan")]
 
     # ------------------------------------------------------------- opening
+    def capital(self):
+        """Rupees per real trade: the amount confirmed on the dashboard, else the setting."""
+        return self.store.get("capital") or cfg.CAPITAL_PER_TRADE
+
     def refusal(self, active, today):
         """Why a real order may not be sent now, or None."""
         live = [t for t in active if t.get("live") and not t["live"]["done"]]
@@ -67,13 +71,14 @@ class Orders:
     def open(self, t, sid, tick, active, now, qty=None, name=None):
         """Attach real orders to a new shadow trade. The order test gives its own quantity and broker."""
         name = name or cfg.ORDER_BROKER
-        qty = int(cfg.CAPITAL_PER_TRADE // t["entry"]) if qty is None else qty
+        capital = self.capital()
+        qty = int(capital // t["entry"]) if qty is None else qty
         broker, code = self.brokers[name], sid
         why = self.refusal(active, now.date().isoformat())
         if not why and not broker.ready():
             why = f"Log in to {broker.name} first"
         if not why and qty < 1:
-            why = f"One share costs more than Rs {cfg.CAPITAL_PER_TRADE:,.0f}"
+            why = f"One share costs more than Rs {capital:,.0f}"
         if not why:
             try:
                 code = broker.code(t["symbol"], sid)

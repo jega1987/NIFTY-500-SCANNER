@@ -68,10 +68,11 @@ trades are held for at most 2 trading days (the code sets no limit on One Hour t
 It starts on Shadow: signals are tracked at live prices and nothing is sent to Dhan.
 Before you switch to Real:
 
-- Set `ADMIN_PIN` and `CAPITAL_PER_TRADE`.
+- Set `ADMIN_PIN`, then confirm the rupees per trade on the dashboard (P&L tab, Real). That amount is
+  kept across restarts and replaces `CAPITAL_PER_TRADE`. Confirming it does not switch Real on.
 - Register a static IP with the broker. If this machine has none, set `ORDER_PROXY` to a proxy that does.
 - Activate DDPI at Dhan. Without it, selling shares held overnight can need a T-PIN by hand.
-- Start with a small `CAPITAL_PER_TRADE`. The order code is tested against a simulated
+- Start with a small amount per trade. The order code is tested against a simulated
   exchange only, never against a broker.
 
 A real trade is a delivery (CNC) limit buy, then a stop-loss order at Dhan that moves up with the

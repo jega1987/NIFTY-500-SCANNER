@@ -528,7 +528,7 @@ class Worker:
             if v:                           # a real trade: rupees actually paid and received
                 row.update(bought=v["bought"], cash=round(v["cash"] + v["held"] * t["ltp"], 2), done=v["done"])
             rows.append(row)
-        return {"trades": rows, "capital": cfg.CAPITAL_PER_TRADE}
+        return {"trades": rows, "capital": self.orders.capital()}
 
     def view(self):
         today = self.clock().date().isoformat()
@@ -539,7 +539,7 @@ class Worker:
         return {"need": {"bars": cfg.MIN_SQUEEZE_BARS, "volume": cfg.VOLUME_MULT, "adx": cfg.ADX_THRESHOLD,
                          "score": cfg.MIN_COMPOSITE},
                 "now": self.clock().isoformat(timespec="seconds"), "status": status, "mode": self.mode(),
-                "paused": bool(self.store.get("paused")), "capital": cfg.CAPITAL_PER_TRADE,
+                "paused": bool(self.store.get("paused")), "capital": self.orders.capital(),
                 "broker": self.broker_state(), "ready": ready,
                 "trades": [t for t in self.store.trades() if t.get("mode") != "test"][:200],
                 "decisions": self.store.decisions(today)}

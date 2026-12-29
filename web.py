@@ -48,12 +48,19 @@ def control(worker, req, who=""):
         worker.store.set("mode", "shadow")
         return 200, "New signals are Shadow only. Real positions already open are still managed."
     if action == "real":
-        if cfg.CAPITAL_PER_TRADE <= 0:
-            return 400, "Set CAPITAL_PER_TRADE in the settings first"
+        if worker.orders.capital() <= 0:
+            return 400, "Set the rupees per trade first: P&L tab, Real"
         if cfg.ORDER_BROKER == "icici" and not worker.icici.ready():
             return 400, "Log in to ICICI first"
         worker.store.set("mode", "real")
         return 200, f"New signals will send real buy orders to {'ICICI' if cfg.ORDER_BROKER == 'icici' else 'Dhan'}"
+    if action == "capital":
+        amount = req.get("amount")
+        if type(amount) is not int or not 1000 <= amount <= cfg.LIVE_MAX_CAPITAL:
+            return 400, f"Enter whole rupees from 1,000 to {cfg.LIVE_MAX_CAPITAL / 1e5:g} lakh"
+        worker.store.set("capital", amount)
+        logging.getLogger("web").info("Rupees per real trade set to %s", amount)
+        return 200, f"New real trades use up to Rs {amount} each"
     if action == "kill":
         worker.store.set("paused", True)
         worker.store.set("close_all", True)

@@ -20,7 +20,7 @@ th{font-weight:550;color:var(--dim);font-size:13px;border-top:0}.l{text-align:le
 .chip{display:inline-block;padding:2px 8px;border-radius:6px;font-size:13px;font-weight:600;background:var(--soft);color:var(--dim)}.chip.ok{background:var(--upbg);color:var(--up)}.chip.no{background:var(--downbg);color:var(--down)}
 .tiles{display:grid;grid-template-columns:2fr repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}.tile,.chart{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}.tile .k{color:var(--dim);font-size:14px}.tile .v{font-size:24px;font-weight:650}.tile .s{font-size:13px;color:var(--dim)}.tile.hero .v{font-size:44px;line-height:1.15}
 .bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding-top:18px}.seg{display:flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}.seg button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
-.bar label{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:14px}.bar input{width:120px;margin:0}
+.bar label{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:14px}.bar input{width:120px;margin:0}#capf{display:flex;flex-wrap:wrap;gap:8px}#capnote{margin:8px 0 0}
 .chart{position:relative}.chart h3{margin:0 0 8px;font-size:15px}.chart svg{display:block;width:100%;height:220px;touch-action:pan-y}.chart text{fill:var(--dim);font-size:12px}#tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--card);border-radius:6px;padding:6px 10px;font-size:13px;white-space:nowrap}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);max-width:380px}dialog p{margin:0 0 12px}
 input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);width:100%;margin-bottom:12px}
@@ -39,7 +39,8 @@ input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8
 <h2>Breakouts not taken today</h2><p class="note">Why each upside breakout was passed over.</p><div class="wrap" id="skipped"></div></section>
 <section id="pnl" role="tabpanel" aria-labelledby="t2" hidden>
 <div class="bar"><div class="seg" id="modes" role="group" aria-label="Orders"></div><div class="seg" id="spans" role="group" aria-label="Period"></div>
-<label id="amtl" for="amt">Rupees per trade <input id="amt" type="number" min="1000" step="1000" inputmode="numeric"></label></div>
+<label id="amtl" for="amt">Rupees per trade <input id="amt" type="number" min="1000" step="1000" inputmode="numeric"></label>
+<form id="capf" hidden><label for="cap">Rupees per real trade <input id="cap" type="number" min="1000" step="1" inputmode="numeric" required></label> <button id="capok">Confirm</button></form></div><p class="note" id="capnote" hidden></p>
 <div class="tiles" id="tiles"></div><div class="chart" id="chart"><h3>Total closed P&amp;L by day</h3><svg id="svg" role="img" aria-label="Total closed P&amp;L by day; the table below has every trade"></svg><div id="tip" hidden></div></div>
 <h2>Trades</h2><p class="note" id="pnlnote"></p><div class="wrap" id="book"></div></section>
 <footer>Ready to break out is a watchlist, not a buy list. Times are IST. <a href="/orders">ICICI order check</a></footer></main>
@@ -96,10 +97,12 @@ function draw(){const s=S.status,real=S.mode==="real",N=S.need;
 const SPANS=[["today","Today"],["week","7 days"],["month","This month"],["all","All"]];
 function seg(id,items,now,pick){const b=$(id);b.textContent="";items.forEach(([k,x])=>{const e=el("button","",x);e.type="button";e.setAttribute("aria-pressed",k===now);e.onclick=()=>pick(k);b.append(e)})}
 function since(){const d=S.now.slice(0,10);if(span==="today")return d;if(span==="month")return d.slice(0,8)+"01";if(span==="week"){const x=new Date(d+"T00:00:00Z");x.setUTCDate(x.getUTCDate()-6);return x.toISOString().slice(0,10)}return""}
+let capDirty=false;const whole=v=>Number(v).toLocaleString("en-IN",{maximumFractionDigits:0});
 const amount=()=>Math.max(0,+$("amt").value||0);
 // Real: rupees paid and received. Shadow: the trade's R on whole shares bought with the chosen amount.
 const money=t=>t.cash!=null?t.cash:t.r*(t.entry-t.sl)*Math.floor(amount()/t.entry);
-function drawPnl(){if(!P||!S)return;seg("modes",[["shadow","Shadow"],["real","Real"]],book,k=>{book=k;drawPnl()});seg("spans",SPANS,span,k=>{span=k;drawPnl()});$("amtl").hidden=book==="real";
+function drawPnl(){if(!P||!S)return;seg("modes",[["shadow","Shadow"],["real","Real"]],book,k=>{book=k;drawPnl()});seg("spans",SPANS,span,k=>{span=k;drawPnl()});$("amtl").hidden=book==="real";$("capf").hidden=$("capnote").hidden=book!=="real";
+ if(!capDirty)$("cap").value=P.capital||"";$("capnote").textContent=(P.capital?`Set now: up to ₹${whole(P.capital)} in each real trade. A stock that costs more than this per share is skipped.`:"Not set yet. Real orders cannot be switched on until you confirm an amount.")+(S.mode==="real"?"":" The scanner is on Shadow, so no real orders are sent.");
  const mine=P.trades.filter(t=>book==="real"?t.cash!=null&&t.bought>0:t.cash==null),shut=t=>t.status==="CLOSED"&&(t.cash==null||t.done),from=since();
  const closed=mine.filter(t=>shut(t)&&(t.closed||t.opened).slice(0,10)>=from),open=mine.filter(t=>!shut(t));
  const sum=(a,f)=>a.reduce((x,t)=>x+f(t),0),net=sum(closed,money),wins=closed.filter(t=>money(t)>0),losses=closed.filter(t=>money(t)<0),live=sum(open,money);
@@ -130,15 +133,17 @@ async function loadPnl(){P=await get("/api/pnl");let a=null;try{a=localStorage.g
 let busy=false;async function ticks(){if(busy||document.hidden)return;busy=true;try{T=await get("/api/ticks");tape()}catch(e){}busy=false}
 function show(k){tab=k;$("scanner").hidden=k!=="scanner";$("pnl").hidden=k!=="pnl";$("t1").setAttribute("aria-selected",k==="scanner");$("t2").setAttribute("aria-selected",k==="pnl");if(k==="pnl")loadPnl().catch(()=>{$("error").textContent="The P&L did not load. Trying again."})}
 $("t1").onclick=()=>show("scanner");$("t2").onclick=()=>show("pnl");$("amt").oninput=()=>{try{localStorage.setItem("amount",$("amt").value)}catch(e){}drawPnl()};
-async function send(action,pin,key){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin,key})});const m=(await r.json()).message;return[r.ok,m]}
+async function send(action,pin,key,amount){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin,key,amount})});const m=(await r.json()).message;return[r.ok,m]}
 function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value=$("key").value="";$("pin").hidden=false;$("key").hidden=$("keyHelp").hidden=true;$("ask").showModal()}
 $("icici").onclick=()=>ask("icici_link","Log in to ICICI for today. First enter the admin PIN.");
-$("switch").onclick=()=>{if(!S)return;S.mode==="real"?ask("shadow","Stop sending real buy orders for new signals? Open real positions are still managed."):ask("real",`Send real buy orders to ${S.broker.name} for new signals, up to ₹${n(S.capital)} each?`)};
+$("cap").oninput=()=>{capDirty=true};
+$("capf").onsubmit=e=>{e.preventDefault();if(!S)return;const a=+$("cap").value;ask("capital",`Use up to ₹${whole(a)} in each new real trade? `+(S.mode==="real"?"The scanner is on Real, so the next signal uses this amount. Open trades do not change.":"This does not switch real orders on."));capAmount=a};
+let capAmount=0;$("switch").onclick=()=>{if(!S)return;S.mode!=="real"&&!S.capital?(book="real",show("pnl"),$("capf").scrollIntoView({block:"center"})):S.mode==="real"?ask("shadow","Stop sending real buy orders for new signals? Open real positions are still managed."):ask("real",`Send real buy orders to ${S.broker.name} for new signals, up to ₹${whole(S.capital)} each?`)};
 $("kill").onclick=()=>{if(!S)return;S.paused?ask("resume","Resume taking new signals?"):ask("kill","Close every open trade now, real and shadow, and stop new signals?")};
 $("no").onclick=()=>$("ask").close();
-$("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value,$("key").value);
+$("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value,$("key").value,act==="capital"?capAmount:undefined);
  if(ok&&act==="icici_link"){act="icici_login";$("askText").textContent="Log in to ICICI for today";$("askError").textContent="";$("keyLink").href=m;$("pin").hidden=true;$("key").hidden=$("keyHelp").hidden=false;$("key").focus();return}
- if(ok){$("ask").close();load()}else $("askError").textContent=m};
+ if(ok){if(act==="capital")capDirty=false;$("ask").close();load()}else $("askError").textContent=m};
 $("more").onclick=()=>{all=!all;draw()};addEventListener("resize",()=>{if(tab==="pnl")drawPnl()});document.addEventListener("visibilitychange",()=>{load();ticks()});
 tape();load();ticks();setInterval(load,5000);setInterval(ticks,1000);
 </script></body></html>

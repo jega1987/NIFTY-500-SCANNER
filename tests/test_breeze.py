@@ -267,7 +267,7 @@ def test_stock_codes():
 
 
 def test_dashboard_login_needs_the_pin(desk, monkeypatch):
-    w = type("W", (), {"store": desk.store, "icici": desk.b})()
+    w = type("W", (), {"store": desk.store, "icici": desk.b, "orders": Orders(None, desk.store, desk.b)})()
     web._wrong.clear()
     monkeypatch.setenv("ADMIN_PIN", "4321")
     assert web.control(w, {"action": "icici_link", "pin": "1"})[0] == 403

@@ -261,7 +261,8 @@ def test_ticks():
 
 # --------------------------------------------------------------- controls
 def test_every_button_needs_the_pin(monkeypatch):
-    w = type("W", (), {"store": Store(":memory:")})()
+    s = Store(":memory:")
+    w = type("W", (), {"store": s, "orders": Orders(None, s)})()
     web._wrong.clear()
     monkeypatch.delenv("ADMIN_PIN", raising=False)
     assert web.control(w, {"action": "real", "pin": ""})[0] == 403
@@ -532,3 +533,26 @@ def test_stocks_outside_the_price_range_are_not_scanned_but_open_trades_are_mana
     w.queue, w.queued_hour = [], None
     w.step()
     assert "LOW" not in w.queue and "HIGH" not in w.queue and w.queued_hour
+
+
+def test_rupees_per_real_trade_from_the_dashboard(monkeypatch):
+    monkeypatch.setenv("ADMIN_PIN", "4321")
+    monkeypatch.setattr(web, "_wrong", [])
+    monkeypatch.setattr(cfg, "CAPITAL_PER_TRADE", 0.0)
+    w = Worker(Market({}, lambda: None), Store(":memory:"))
+    put = lambda amount, pin="4321": web.control(w, {"action": "capital", "pin": pin, "amount": amount})[0]
+    assert web.control(w, {"action": "real", "pin": "4321"})[0] == 400          # no amount yet
+    assert put(25000, "1") == 403
+    for bad in (None, 0, -5000, 999, 1000001, 2500.5, "25000", True, float("nan")):
+        assert put(bad) == 400, bad
+    assert w.orders.capital() == 0
+    assert put(25000) == 200 and w.orders.capital() == 25000 == w.view()["capital"] == w.pnl()["capital"]
+    assert w.mode() == "shadow"                                                 # it only sets the amount
+    assert web.control(w, {"action": "real", "pin": "4321"})[0] == 200
+    sent = []
+    w.orders._send = lambda t, kind, qty, *a: sent.append((kind, qty))
+    monkeypatch.setattr(w.dhan, "ready", lambda: True, raising=False)
+    monkeypatch.setattr(w.dhan, "code", lambda s, sid: sid, raising=False)
+    monkeypatch.setattr(w.dhan, "funds", lambda: 1e6, raising=False)
+    w.orders.open(trade(entry=600.0), "1", 0.05, [], datetime(2026, 12, 16, 10, 5))
+    assert sent == [("buy", 41)]                                                # 25,000 / 600

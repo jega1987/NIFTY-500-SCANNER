@@ -54,7 +54,8 @@ DEFAULTS = dict(
     MAX_SIGNALS_PER_DAY=5,          # best ranked first; 0 = no limit
     # --- real orders (the dashboard switch starts on Shadow) --------------
     ORDER_BROKER="dhan",            # where new real trades go: dhan or icici (breeze.py)
-    CAPITAL_PER_TRADE=0.0,          # rupees per trade; must be set before Real can be switched on
+    CAPITAL_PER_TRADE=0.0,          # rupees per real trade until an amount is confirmed on the dashboard
+    LIVE_MAX_CAPITAL=1000000.0,     # the dashboard refuses a larger amount per trade (a typing mistake)
     LIVE_MAX_OPEN=5, LIVE_DAILY_LOSS_LIMIT=5000.0,
     LIVE_ENTRY_BUFFER_PCT=0.5, LIVE_ENTRY_WAIT_SEC=45,
     LIVE_SL_BUFFER_PCT=1.0,         # stop-loss order: limit this far below its trigger
