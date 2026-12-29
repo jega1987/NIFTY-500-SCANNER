@@ -44,6 +44,7 @@ class Worker:
         self.next_holiday_check = None
         self.vix, self.sessions = None, []
         self.next_poll = 0.0
+        self.priced_at = None               # when Dhan last answered with prices
         self.polled = []                    # index ids that share the price poll
         self.trades = store.trades(active=True)
         self.status = {"state": "Starting", "error": None, "last_scan": None, "scan": None,
@@ -435,6 +436,7 @@ class Worker:
         self.poll_tape(got)
         with self.lock:
             self.prices.update({by_sid[sid]: p for sid, p in got.items() if sid in by_sid})
+        self.priced_at = self.clock()
 
     def poll(self, now):
         self.update_prices()

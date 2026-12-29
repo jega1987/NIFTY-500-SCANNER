@@ -51,6 +51,7 @@ def d(tmp_path, monkeypatch):
     d.w = Worker(feed, d.store, clock=lambda: d.now, icici=d.b)
     d.w.day, d.w.sessions = d.now.date(), [d.now.date()]
     d.w.stocks, d.w.prices = {"ACME": {"sid": "1", "tick": 0.05, "industry": "x"}}, {"ACME": 100.0}
+    d.w.priced_at = d.now
     d.page = OrderDesk(d.w)
     monkeypatch.setattr(ordertest, "STOCK", "ACME")
     d.b.login("12345678")
@@ -145,6 +146,20 @@ def test_begin_checks_again(d, change):
         d.store.set("paused", True)
     run(d)
     assert not orders(d) and "Nothing was sent" in d.page.page() and d.store.get("test_buy") is None
+
+
+def test_a_stuck_scanner_takes_no_confirmation(d):
+    """29 Dec 2026: the worker slept after a refused Dhan login while the page said Confirmed."""
+    key, _ = offer(d)
+    d.now += timedelta(seconds=60)                  # no prices since then, the quote itself is still valid
+    code, page = d.page.post("/orders/confirm", {"offer": key})
+    assert code == 400 and "Nothing was sent" in page and "Dhan" in page and not d.store.get("test_buy")
+    assert d.page.post("/orders/quote", {"symbol": "ACME"})[0] == 400
+    run(d, 1)
+    assert d.page.post("/orders/confirm", {"offer": offer(d)[0]})[0] == 200
+    assert "not sent yet" in d.page.page()
+    run(d)
+    assert "not sent yet" not in d.page.page() and len(orders(d)) == 3
 
 
 def test_restart_in_the_middle_still_sells(d):

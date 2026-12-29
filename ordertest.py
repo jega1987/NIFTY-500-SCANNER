@@ -26,6 +26,7 @@ STOCK = "NHPC"                      # low-priced and heavily traded
 MAX_PRICE = 500.0                   # a test never buys a share above this
 ROOM_PCT = 1.0                      # the confirmed price may be this far above the last one
 STOP_PCT = 3.0
+STALE_SEC = 45                      # prices older than this: the scanner is stuck, usually on its Dhan login
 CONFIRM_SEC, START_SEC = 90, 90     # to confirm a quote, and for the worker to act on it
 SETTLE_LOOKS = 3                    # the stop-loss order must be seen working this often
 GIVE_UP_SEC = 180
@@ -94,6 +95,9 @@ def problem(w, symbol, now):
     if w.day != now.date() or now.weekday() >= 5 or w.sessions[-1:] != [now.date()] or not (
             hhmm("09:20") <= now.time() < hhmm("15:10")):
         return "The test runs from 09:20 to 15:10 on a trading day"
+    if not w.priced_at or (now - w.priced_at).total_seconds() > STALE_SEC:
+        return ("The scanner has no fresh prices from Dhan, so it cannot run a test now. It is probably waiting to log "
+                "in to Dhan again. Try again when the error on the dashboard is gone")
     if w.store.get("paused"):
         return "The kill switch is on. Resume signals first"
     if any(t.get("mode") == "test" for t in w.trades):
@@ -200,6 +204,8 @@ class OrderDesk:
         tests = [t for t in w.store.trades() if t.get("mode") == "test"][:1]
         last = w.store.get("test_note")
         shown = f"<p>{e(last)}</p>" if last else ""
+        if w.store.get("test_buy"):
+            shown, fresh = "<p><b>Confirmed, but not sent yet. Waiting for the scanner.</b></p>" + shown, True
         if tests:
             t = tests[0]
             shown += (f"<p><b>{e(t['symbol'])}, {e(t['opened'][:16].replace('T', ' '))}. {e(verdict(t))}</b></p><ol>"
