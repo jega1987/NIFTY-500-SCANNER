@@ -25,13 +25,18 @@ th{font-weight:550;color:var(--dim);font-size:13px;border-top:0}.l{text-align:le
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);max-width:380px}dialog p{margin:0 0 12px}
 input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);width:100%;margin-bottom:12px}
 .row{display:flex;gap:8px;justify-content:flex-end}footer{padding:24px 0;color:var(--dim);font-size:13px}[hidden]{display:none!important}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}.card h2,h2.first{margin-top:0}#unlock{max-width:460px;margin-top:20px}.line{display:flex;gap:8px}.line input{margin:0}
+.desk{display:grid;grid-template-columns:340px minmax(0,1fr);gap:24px;margin-top:20px;align-items:start}#of label,.lab{display:block;color:var(--dim);font-size:14px;margin-top:12px}#of label input{margin:4px 0 0;color:var(--ink);font-size:16px}#of .seg button{flex:1}.lab+.seg{margin-top:4px}#of .note{margin:6px 0 0}#of .tick{display:flex;gap:8px;align-items:center}#of .tick input{width:auto;margin:0}
+#oside button[aria-pressed=true]{background:#0a7a45;border-color:#0a7a45}#oside button:last-child[aria-pressed=true]{background:#b3261e;border-color:#b3261e}#review,.go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}#review{width:100%;margin-top:14px}.go.sell{background:#b3261e;border-color:#b3261e}.go.buy{background:#0a7a45;border-color:#0a7a45}button:disabled{opacity:.6;cursor:default}
+#od{width:min(420px,calc(100vw - 24px))}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 12px}dt{color:var(--dim)}dd{margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}#odn{margin:0 0 14px;padding-left:18px;font-size:14px;color:var(--dim)}
+@media(max-width:900px){.desk{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.in{padding:0 14px}.tape{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}.tape .v{font-size:22px}.tape .small{font-size:16px}.tape>:last-child{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile.hero,.tile:last-child{grid-column:1/-1}
  .grow{display:none}h1{width:100%}thead{display:none}tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 14px;padding:12px;border-top:1px solid var(--line)}tbody tr:first-child{border-top:0}td{border:0;padding:2px 0;text-align:left;white-space:normal}td::before{content:attr(data-l);display:block;color:var(--dim);font-size:12px}td.name,td.why{grid-column:1/-1}td.name{font-size:17px}td.name::before{display:none}td:empty{display:none}}
 </style></head><body>
 <header><div class="in"><div class="top"><h1>Nifty 500 squeeze scanner</h1><span id="mode" class="mode">Shadow</span><span class="grow"></span>
 <button id="icici" hidden></button><button id="switch">Switch to Real</button><button id="kill" class="stop">Kill switch</button></div>
 <div class="tape" id="tape"></div>
-<nav role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="scanner">Scanner</button><button role="tab" id="t2" aria-selected="false" aria-controls="pnl">P&amp;L</button></nav></div></header>
+<nav role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="scanner">Scanner</button><button role="tab" id="t2" aria-selected="false" aria-controls="pnl">P&amp;L</button><button role="tab" id="t3" aria-selected="false" aria-controls="orders">Orders</button></nav></div></header>
 <main class="in"><div id="line">Loading</div><div id="login" class="down" role="alert"></div><div id="error" role="alert"></div>
 <section id="scanner" role="tabpanel" aria-labelledby="t1">
 <h2>Signals</h2><p class="note">Results are in R: 1R is the distance from entry to the first stop. Older trades are in the P&amp;L tab.</p><div class="wrap" id="signals"></div>
@@ -43,10 +48,23 @@ input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8
 <form id="capf" hidden><label for="cap">Rupees per real trade <input id="cap" type="number" min="1000" step="1" inputmode="numeric" required></label> <button id="capok">Confirm</button></form></div><p class="note" id="capnote" hidden></p>
 <div class="tiles" id="tiles"></div><div class="chart" id="chart"><h3>Total closed P&amp;L by day</h3><svg id="svg" role="img" aria-label="Total closed P&amp;L by day; the table below has every trade"></svg><div id="tip" hidden></div></div>
 <h2>Trades</h2><p class="note" id="pnlnote"></p><div class="wrap" id="book"></div></section>
+<section id="orders" role="tabpanel" aria-labelledby="t3" hidden>
+<form id="unlock" class="card"><h2>Place orders by hand</h2><p class="note">This page is open to anyone with the link, so your orders show only after the admin PIN. The PIN is forgotten when you reload the page.</p><div class="line"><input id="opin" type="password" inputmode="numeric" autocomplete="off" aria-label="Admin PIN" placeholder="Admin PIN" required><button class="go">Open</button></div><p id="unlockError" class="down" role="alert"></p></form>
+<div id="desk" hidden><div class="desk"><form id="of" class="card" autocomplete="off"><div class="seg" id="oside" role="group" aria-label="Buy or sell"></div>
+<label for="osym">Stock<input id="osym" list="osyms" required spellcheck="false" autocapitalize="characters" placeholder="Type a name, for example NHPC"></label><datalist id="osyms"></datalist><p class="note" id="olast"></p>
+<label for="oqty">Shares<input id="oqty" type="number" min="1" step="1" inputmode="numeric" required></label>
+<span class="lab">Price</span><div class="seg" id="otype" role="group" aria-label="Price"></div>
+<label for="oprice" id="opricel"><span id="opricet">Limit price, ₹</span><input id="oprice" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+<label for="ostop" id="ostopl">Stop-loss, ₹ (optional)<input id="ostop" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+<label class="tick" id="oydayl"><input id="oyday" type="checkbox"> I bought these shares on the previous trading day</label>
+<p class="note" id="ohelp"></p><p id="oerr" class="down" role="alert"></p><button id="review">Review order</button></form>
+<div><h2 class="first">Today's orders at ICICI</h2><p class="note">Includes orders placed on ICICI's own site and by the scanner. Orders from this tab are not in the P&amp;L tab.</p><p id="olisterr" class="down" role="alert"></p><div class="wrap" id="olist"></div></div></div></div></section>
 <footer>Ready to break out is a watchlist, not a buy list. Times are IST. <a href="/orders">ICICI order check</a></footer></main>
 <dialog id="ask"><form method="dialog"><p id="askText"></p><input id="pin" type="password" inputmode="numeric" autocomplete="off" aria-label="Admin PIN" placeholder="Admin PIN">
 <p id="keyHelp" hidden>1. <a id="keyLink" target="_blank" rel="noopener noreferrer">Open ICICI's login page</a> and sign in with the OTP.<br>2. The next page may show an error. Copy its whole address and paste it here.</p><input id="key" hidden autocomplete="off" aria-label="Address or session key" placeholder="Address or session key">
 <p id="askError" class="down" role="alert"></p><div class="row"><button value="no" type="button" id="no">Cancel</button><button id="yes">Confirm</button></div></form></dialog>
+<dialog id="od"><form method="dialog"><h2 class="first" id="odt"></h2><dl id="odl"></dl><ul id="odn"></ul><input id="odpin" type="password" inputmode="numeric" autocomplete="off" aria-label="Admin PIN" placeholder="Admin PIN" required>
+<p id="oderr" class="down" role="alert"></p><div class="row"><button type="button" id="odno">Go back</button><button id="odyes" class="go"></button></div></form></dialog>
 <script>
 const $=id=>document.getElementById(id);let S=null,T=[],P=null,all=false,act=null,tab="scanner",book="shadow",span="month";
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
@@ -131,8 +149,8 @@ const get=async p=>{const r=await fetch(p,{cache:"no-store"});if(!r.ok)throw 0;r
 async function load(){if(document.hidden)return;try{S=await get("/api/state");draw();if(tab==="pnl")await loadPnl()}catch(e){$("error").textContent="The scanner is not answering. Prices on this page may be old."}}
 async function loadPnl(){P=await get("/api/pnl");let a=null;try{a=localStorage.getItem("amount")}catch(e){}if(!$("amt").value)$("amt").value=a||P.capital||100000;if($("svg").matches(":hover"))return;drawPnl()}
 let busy=false;async function ticks(){if(busy||document.hidden)return;busy=true;try{T=await get("/api/ticks");tape()}catch(e){}busy=false}
-function show(k){tab=k;$("scanner").hidden=k!=="scanner";$("pnl").hidden=k!=="pnl";$("t1").setAttribute("aria-selected",k==="scanner");$("t2").setAttribute("aria-selected",k==="pnl");if(k==="pnl")loadPnl().catch(()=>{$("error").textContent="The P&L did not load. Trying again."})}
-$("t1").onclick=()=>show("scanner");$("t2").onclick=()=>show("pnl");$("amt").oninput=()=>{try{localStorage.setItem("amount",$("amt").value)}catch(e){}drawPnl()};
+function show(k){tab=k;["scanner","pnl","orders"].forEach((x,i)=>{$(x).hidden=k!==x;$("t"+(i+1)).setAttribute("aria-selected",k===x)});if(k==="orders")loadOrders();if(k==="pnl")loadPnl().catch(()=>{$("error").textContent="The P&L did not load. Trying again."})}
+$("t1").onclick=()=>show("scanner");$("t2").onclick=()=>show("pnl");$("t3").onclick=()=>show("orders");$("amt").oninput=()=>{try{localStorage.setItem("amount",$("amt").value)}catch(e){}drawPnl()};
 async function send(action,pin,key,amount){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin,key,amount})});const m=(await r.json()).message;return[r.ok,m]}
 function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value=$("key").value="";$("pin").hidden=false;$("key").hidden=$("keyHelp").hidden=true;$("ask").showModal()}
 $("icici").onclick=()=>ask("icici_link","Log in to ICICI for today. First enter the admin PIN.");
@@ -145,5 +163,35 @@ $("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin"
  if(ok&&act==="icici_link"){act="icici_login";$("askText").textContent="Log in to ICICI for today";$("askError").textContent="";$("keyLink").href=m;$("pin").hidden=true;$("key").hidden=$("keyHelp").hidden=false;$("key").focus();return}
  if(ok){if(act==="capital")capDirty=false;$("ask").close();load()}else $("askError").textContent=m};
 $("more").onclick=()=>{all=!all;draw()};addEventListener("resize",()=>{if(tab==="pnl")drawPnl()});document.addEventListener("visibilitychange",()=>{load();ticks()});
+// Orders by hand. The PIN stays in this page's memory only, and is typed again for every order.
+let opin="",O=null,side="buy",otype="market",offer=null,osent=false;
+async function manual(body){let r;try{r=await fetch("/api/manual",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}catch(e){return[false,{message:"The scanner did not answer.",lost:true}]}try{return[r.ok,await r.json()]}catch(e){return[false,{message:"The scanner did not answer.",lost:true}]}}
+let loading=false;
+async function loadOrders(){if(!opin||loading||document.hidden||tab!=="orders")return;loading=true;const[ok,d]=await manual({action:"orders",pin:opin});loading=false;
+ if(d.pin){opin="";O=null;$("desk").hidden=true;$("unlock").hidden=false;$("unlockError").textContent=d.message;return false}
+ if(!ok){$("olisterr").textContent=d.message;return false}
+ O=d;$("unlock").hidden=true;$("desk").hidden=false;const names=Object.keys(d.prices).sort();if($("osyms").children.length!==names.length)$("osyms").replaceChildren(...names.map(x=>{const o=el("option");o.value=x;return o}));drawForm();drawOrders();return true}
+$("unlock").onsubmit=async e=>{e.preventDefault();opin=$("opin").value;$("opin").value="";$("unlockError").textContent="";if(await loadOrders()===false&&opin){opin="";$("unlockError").textContent=$("olisterr").textContent}};
+const TYPES={buy:[["market","Market"],["limit","Limit"]],sell:[["market","Market"],["limit","Limit"],["stop","Stop-loss"]]};
+function drawForm(){const buy=side==="buy",sym=$("osym").value.trim().toUpperCase(),last=O&&O.prices[sym];if(buy&&otype==="stop")otype="market";
+ seg("oside",[["buy","Buy"],["sell","Sell"]],side,k=>{side=k;drawForm()});seg("otype",TYPES[side],otype,k=>{otype=k;drawForm()});
+ $("opricel").hidden=otype==="market";$("oprice").required=otype!=="market";$("opricet").textContent=otype==="stop"?"Sell when the price falls to, ₹":"Limit price, ₹";$("ostopl").hidden=!buy;$("oydayl").hidden=buy;
+ const q=+$("oqty").value,p=otype==="market"?last:+$("oprice").value;$("olast").textContent=last?`Last price ₹${n(last)}`+(q>0&&p>0?`, about ₹${n(q*p)} in total`:""):sym&&O?"Not a Nifty 500 stock with a price":"";
+ $("ohelp").textContent=!O||O.login?(otype==="market"?`Sent as a limit order 0.5% ${buy?"above":"below"} the last price, so a sudden jump cannot fill it far away.`:otype==="stop"?"Waits at ICICI until the price falls to this level. Valid for today only.":"Waits at ICICI until the price is reached. Valid for today only."):"Log in to ICICI first, with the button at the top of the page.";$("review").disabled=!!O&&!O.login}
+["osym","oqty","oprice"].forEach(i=>$(i).oninput=drawForm);
+function drawOrders(){$("olisterr").textContent=O.problem;table($("olist"),[["Stock","l"],["Time","l"],["Side","l"],["Shares"],["Price"],["Filled at"],["Status","l why"],["","l"]],O.orders.map(o=>{let b="";if(o.working){b=el("button","","Cancel");b.onclick=()=>review({cancel:o})}
+ return[o.symbol,o.at,[o.side==="buy"?"Buy":"Sell",o.side==="buy"?"up":"down"],String(o.qty),o.trigger?`${n(o.price)}, stop ${n(o.trigger)}`:n(o.price),o.avg?n(o.avg):"",[o.status+(o.note?". "+o.note:""),o.note||/reject/i.test(o.status)?"down":""],b]}),O.login?"No orders today.":"Log in to ICICI to see today's orders.")}
+function review(q){offer=q;osent=false;const o=q.cancel||q,buy=o.side==="buy",word=buy?"Buy":"Sell";$("odt").textContent=q.cancel?`Cancel this order?`:`${word} ${o.qty} ${o.symbol}?`;
+ const rows=[["Stock",o.symbol+" on NSE"],["Order",q.cancel?word:word+{market:", market",limit:", limit",stop:", stop-loss"}[o.type]],["Shares",String(o.qty)]];
+ if(o.trigger)rows.push(["Sells when it falls to","₹"+n(o.trigger)]);rows.push([buy?"Price, at most":"Price, at least","₹"+n(o.price)]);
+ if(!q.cancel){rows.push(["Last price","₹"+n(o.last)],[buy?"Total, at most":"Total, at least","₹"+n(o.total)]);if(o.stop)rows.push(["Stop-loss after the buy","₹"+n(o.stop)]);if(o.funds!=null)rows.push(["Free funds at ICICI","₹"+n(o.funds)])}
+ $("odl").replaceChildren(...rows.flatMap(([a,b])=>[el("dt","",a),el("dd","",b)]));$("odn").replaceChildren(...(q.cancel?[]:[...o.notes,"Real money. ICICI's brokerage and charges come on top"]).map(x=>el("li","",x+".")));
+ $("odyes").textContent=q.cancel?"Cancel order":`Send real ${word.toLowerCase()} order`;$("odyes").className="go "+(q.cancel?"":o.side);$("odyes").disabled=false;$("odno").textContent="Go back";$("odpin").hidden=false;$("odpin").value="";$("oderr").textContent="";$("oderr").className="down";$("od").showModal()}
+$("of").onsubmit=async e=>{e.preventDefault();$("oerr").textContent="";$("review").disabled=true;const[ok,d]=await manual({action:"quote",pin:opin,symbol:$("osym").value,side,type:otype,qty:+$("oqty").value,price:$("oprice").value,stop:side==="buy"?$("ostop").value:"",yesterday:side==="sell"&&$("oyday").checked});$("review").disabled=false;ok?review(d):$("oerr").textContent=d.message+(/[.]$/.test(d.message)?"":".")};
+$("odno").onclick=()=>$("od").close();
+$("odyes").onclick=async e=>{e.preventDefault();if(osent||!$("odpin").value)return $("odpin").focus();osent=true;$("odyes").disabled=true;const c=offer.cancel,[ok,d]=await manual(c?{action:"cancel",pin:$("odpin").value,id:c.id}:{action:"send",pin:$("odpin").value,offer:offer.offer});
+ if(d.pin){osent=false;$("odyes").disabled=false;$("oderr").textContent=d.message+".";$("odpin").select();return}
+ $("odpin").hidden=true;$("odno").textContent="Close";$("oderr").className=ok&&d.ok?"up":"down";$("oderr").textContent=d.lost?"The scanner did not answer, so the order may have been sent. Check today's orders before you try again.":d.message+".";if(ok&&d.ok&&!c){$("oqty").value=$("oprice").value=$("ostop").value="";$("oyday").checked=false}loadOrders()};
+setInterval(loadOrders,5000);
 tape();load();ticks();setInterval(load,5000);setInterval(ticks,1000);
 </script></body></html>
