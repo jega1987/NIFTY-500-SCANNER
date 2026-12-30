@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, unquote
 from config import cfg
 from dhan import DhanError
 from icici_candles import RESULTS, YEARS, Desk
+from icici_return import FINISH, PATH, Return
 from manual import ManualDesk
 from ordertest import OrderDesk
 from why import explain
@@ -85,17 +86,19 @@ def control(worker, req, who=""):
 
 
 def serve(worker):
-    desk, order_desk, manual = Desk(), OrderDesk(worker), ManualDesk(worker)
+    desk, order_desk, manual, back = Desk(), OrderDesk(worker), ManualDesk(worker), Return(worker.icici)
     if desk.breeze.token() and not worker.icici.ready():
         worker.icici.adopt(desk.breeze.token())     # one ICICI login a day serves candles and orders
 
     threading.Thread(target=manual.watch, daemon=True).start()
 
     class Handler(BaseHTTPRequestHandler):
-        def reply(self, code, body, kind="application/json", goto=None):
+        def reply(self, code, body, kind="application/json", goto=None, cookie=None):
             self.send_response(code)
             if goto:
                 self.send_header("Location", goto)
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
             self.send_header("Content-Type", kind + "; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
@@ -106,7 +109,9 @@ def serve(worker):
         def do_GET(self):
             if self.path == "/health":
                 return self.reply(200, b'{"ok": true}')
-            if self.path == "/":
+            if self.path.split("?")[0] == PATH:
+                return self.icici_back("")
+            if self.path.split("?")[0] == "/":
                 self.reply(200, PAGE.read_bytes(), "text/html")
             elif self.path == "/api/state":
                 self.reply(200, json.dumps(worker.view(), default=str).encode())
@@ -132,21 +137,33 @@ def serve(worker):
             else:
                 self.reply(404, b"{}")
 
+        def icici_back(self, body):
+            code, page, goto, asked = back.back(self.path, body, self.headers.get("Cookie"))
+            if asked == "/icici":               # the candle page asked for this login
+                desk.breeze.adopt(worker.icici.session["token"])
+            self.reply(code, page.encode(), "text/html", goto)
+
         def form(self, size):
             form = {k: v[0] for k, v in parse_qs(self.rfile.read(size).decode("utf-8", "replace")).items()}
             no = pin_problem(form.get("pin", ""), self.headers.get("X-Real-IP") or self.client_address[0])
             if self.path.startswith("/orders/"):
                 code, page = (no[0], order_desk.page(f'<p class="note">{no[1]}.</p>')) if no else order_desk.post(self.path, form)
                 return self.reply(code, page.encode(), "text/html")
+            if self.path == FINISH:
+                code, page, goto = back.finish(form, no)
+                return self.reply(code, page.encode(), "text/html", goto)
             code, page, goto = (no[0], desk.page(no[1] + "."), None) if no else desk.post(self.path, form)
             if self.path == "/icici/session" and code == 200:
                 worker.icici.adopt(desk.breeze.token())
-            self.reply(code, page.encode(), "text/html", goto)
+            cookie = back.start("/icici") if self.path == "/icici/open" and code == 303 else None
+            self.reply(code, page.encode(), "text/html", goto, cookie)
 
         def do_POST(self):
             size = int(self.headers.get("Content-Length") or 0)
+            if size <= 4000 and self.path.split("?")[0] == PATH:
+                return self.icici_back(self.rfile.read(size).decode("utf-8", "replace"))
             if size <= 4000 and self.path in ("/icici/open", "/icici/session", "/orders/check", "/orders/quote",
-                                              "/orders/confirm"):
+                                              "/orders/confirm", FINISH):
                 return self.form(size)
             if (self.path not in ("/api/control", "/api/manual") or size > 2000
                     or self.headers.get("Content-Type", "").split(";")[0] != "application/json"):
@@ -159,9 +176,10 @@ def serve(worker):
                     code, got = (no[0], {"message": no[1], "pin": True}) if no else manual.post(req)
                     return self.reply(code, json.dumps(got).encode())
                 code, msg = control(worker, req, who)
+                cookie = back.start() if req.get("action") == "icici_link" and code == 200 else None
             except (ValueError, AttributeError):
-                code, msg = 400, "Bad request"
-            self.reply(code, json.dumps({"message": msg}).encode())
+                code, msg, cookie = 400, "Bad request", None
+            self.reply(code, json.dumps({"message": msg}).encode(), cookie=cookie)
 
         def log_message(self, *a):
             pass

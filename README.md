@@ -88,12 +88,13 @@ Watch the Orders column: `UNPROTECTED`, `CHECK DHAN` or `CHECK ICICI` needs you 
 `ORDER_BROKER=icici` sends new real trades to ICICI Direct (`breeze.py`). Dhan still supplies all candles and
 prices: ICICI's 5,000 calls a day cannot cover 500 stocks. Open trades stay with the broker that bought them.
 
-1. On ICICI's Breeze page, register an app. Redirect URL: `https://127.0.0.1`. Primary IP: the address of the
+1. On ICICI's Breeze page, register an app. Redirect URL: the scanner's address followed by `/icici/return`. Primary IP: the address of the
    proxy in `ORDER_PROXY`. ICICI lets you change the IP once a week.
 2. Set `BREEZE_API_KEY`, `BREEZE_SECRET_KEY`, `ORDER_PROXY` and `ORDER_BROKER=icici`.
 3. Allocate money to Equity at ICICI. Unallocated money cannot buy shares.
-4. Every trading day, before 09:15: press "ICICI login" on the dashboard, enter `ADMIN_PIN`, sign in with the
-   OTP and paste the address of the page you land on. ICICI allows no automatic login.
+4. Every trading day, before 09:15: press "Log in to ICICI" on the dashboard, enter `ADMIN_PIN` and sign in with
+   the OTP. ICICI brings you back and the dashboard shows Connected (`icici_return.py`). ICICI's sessions end at
+   midnight and it allows no automatic login. If it does not bring you back, paste the address you landed on.
 
 Without that day's login no real order is sent, and shares held overnight have **no stop-loss order**: yesterday's
 expired at the close. The page shows a red line until you log in. Shares sold the day after the buy go as BTST.
@@ -131,8 +132,7 @@ On Railway, with BREEZE_API_KEY set, the scanner starts `icici_candles.py` in it
 downloads a year of 5-minute candles into `data/candles.db`, 240 stocks from ICICI Direct and the rest from Dhan,
 and runs the same rules on each stock (`backtest.py`) as soon as its year is complete. It has no order code.
 
-ICICI needs an OTP login each day: open `/icici`, enter ADMIN_PIN, log in, and paste back the address ICICI ends
-on. Dhan is used with the scanner's saved token. Progress and the list of stocks per source are at `/api/icici`,
+ICICI needs an OTP login each day: open `/icici`, enter ADMIN_PIN and log in. Dhan is used with the scanner's saved token. Progress and the list of stocks per source are at `/api/icici`,
 results at `/api/icici/backtest`, one line per stock. Trading days, India VIX and sectors are taken from
 `data/backtest.jsonl`, the file of the first, Dhan-only backtest.
 

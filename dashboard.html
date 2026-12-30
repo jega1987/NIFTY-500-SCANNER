@@ -37,7 +37,7 @@ input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8
 <button id="icici" hidden></button><button id="switch">Switch to Real</button><button id="kill" class="stop">Kill switch</button></div>
 <div class="tape" id="tape"></div>
 <nav role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="scanner">Scanner</button><button role="tab" id="t2" aria-selected="false" aria-controls="pnl">P&amp;L</button><button role="tab" id="t3" aria-selected="false" aria-controls="orders">Orders</button></nav></div></header>
-<main class="in"><div id="line">Loading</div><div id="login" class="down" role="alert"></div><div id="error" role="alert"></div>
+<main class="in"><div id="line">Loading</div><div id="login" class="down" role="alert"></div><div id="back" class="down" role="alert"></div><div id="error" role="alert"></div>
 <section id="scanner" role="tabpanel" aria-labelledby="t1">
 <h2>Signals</h2><p class="note">Results are in R: 1R is the distance from entry to the first stop. Older trades are in the P&amp;L tab.</p><div class="wrap" id="signals"></div>
 <h2>Ready to break out <span class="dim" id="readyn"></span></h2><p class="note" id="readynote"></p><div class="wrap" id="ready"></div><p><button id="more" hidden></button></p>
@@ -61,7 +61,8 @@ input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8
 <div><h2 class="first">Today's orders at ICICI</h2><p class="note">Includes orders placed on ICICI's own site and by the scanner. Orders from this tab are not in the P&amp;L tab.</p><p id="olisterr" class="down" role="alert"></p><div class="wrap" id="olist"></div></div></div></div></section>
 <footer>Ready to break out is a watchlist, not a buy list. Times are IST. <a href="/orders">ICICI order check</a></footer></main>
 <dialog id="ask"><form method="dialog"><p id="askText"></p><input id="pin" type="password" inputmode="numeric" autocomplete="off" aria-label="Admin PIN" placeholder="Admin PIN">
-<p id="keyHelp" hidden>1. <a id="keyLink" target="_blank" rel="noopener noreferrer">Open ICICI's login page</a> and sign in with the OTP.<br>2. The next page may show an error. Copy its whole address and paste it here.</p><input id="key" hidden autocomplete="off" aria-label="Address or session key" placeholder="Address or session key">
+<p id="keyHelp" hidden>Copy the whole address of the page ICICI ended on, even if it shows an error, and paste it here.</p><input id="key" hidden autocomplete="off" aria-label="Address or session key" placeholder="Address or session key">
+<p id="keyAlt" hidden><button type="button" id="keyBtn">ICICI did not bring you back? Paste the address</button></p>
 <p id="askError" class="down" role="alert"></p><div class="row"><button value="no" type="button" id="no">Cancel</button><button id="yes">Confirm</button></div></form></dialog>
 <dialog id="od"><form method="dialog"><h2 class="first" id="odt"></h2><dl id="odl"></dl><ul id="odn"></ul><input id="odpin" type="password" inputmode="numeric" autocomplete="off" aria-label="Admin PIN" placeholder="Admin PIN" required>
 <p id="oderr" class="down" role="alert"></p><div class="row"><button type="button" id="odno">Go back</button><button id="odyes" class="go"></button></div></form></dialog>
@@ -152,16 +153,19 @@ let busy=false;async function ticks(){if(busy||document.hidden)return;busy=true;
 function show(k){tab=k;["scanner","pnl","orders"].forEach((x,i)=>{$(x).hidden=k!==x;$("t"+(i+1)).setAttribute("aria-selected",k===x)});if(k==="orders")loadOrders();if(k==="pnl")loadPnl().catch(()=>{$("error").textContent="The P&L did not load. Trying again."})}
 $("t1").onclick=()=>show("scanner");$("t2").onclick=()=>show("pnl");$("t3").onclick=()=>show("orders");$("amt").oninput=()=>{try{localStorage.setItem("amount",$("amt").value)}catch(e){}drawPnl()};
 async function send(action,pin,key,amount){const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,pin,key,amount})});const m=(await r.json()).message;return[r.ok,m]}
-function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value=$("key").value="";$("pin").hidden=false;$("key").hidden=$("keyHelp").hidden=true;$("ask").showModal()}
-$("icici").onclick=()=>ask("icici_link","Log in to ICICI for today. First enter the admin PIN.");
+function ask(action,text){act=action;$("askText").textContent=text;$("askError").textContent="";$("pin").value=$("key").value="";$("pin").hidden=false;$("key").hidden=$("keyHelp").hidden=true;$("keyAlt").hidden=action!=="icici_link";$("yes").textContent=action==="icici_link"?"Go to ICICI":"Confirm";$("ask").showModal()}
+$("icici").onclick=()=>ask("icici_link","Log in to ICICI for today. Enter the admin PIN, then sign in on ICICI's page with the OTP. ICICI brings you back here.");
+$("keyBtn").onclick=()=>{act="icici_login";$("askText").textContent="Enter the admin PIN and paste the address.";$("askError").textContent="";$("key").hidden=$("keyHelp").hidden=false;$("keyAlt").hidden=true;$("yes").textContent="Confirm";$("pin").focus()};
+const BACK={refused:"ICICI did not accept the login. Please try again.",noanswer:"ICICI did not answer. Please log in again.",nokey:"ICICI came back without a session key. Please log in again.",account:"That login belongs to another ICICI account, so it was not used. To change the account, log in again and paste the address."};
+{const r=new URLSearchParams(location.search).get("icici");if(r!==null){$("back").textContent=BACK[r]||"";history.replaceState(null,"","/")}}
 $("cap").oninput=()=>{capDirty=true};
 $("capf").onsubmit=e=>{e.preventDefault();if(!S)return;const a=+$("cap").value;ask("capital",`Use up to ₹${whole(a)} in each new real trade? `+(S.mode==="real"?"The scanner is on Real, so the next signal uses this amount. Open trades do not change.":"This does not switch real orders on."));capAmount=a};
 let capAmount=0;$("switch").onclick=()=>{if(!S)return;S.mode!=="real"&&!S.capital?(book="real",show("pnl"),$("capf").scrollIntoView({block:"center"})):S.mode==="real"?ask("shadow","Stop sending real buy orders for new signals? Open real positions are still managed."):ask("real",`Send real buy orders to ${S.broker.name} for new signals, up to ₹${whole(S.capital)} each?`)};
 $("kill").onclick=()=>{if(!S)return;S.paused?ask("resume","Resume taking new signals?"):ask("kill","Close every open trade now, real and shadow, and stop new signals?")};
 $("no").onclick=()=>$("ask").close();
 $("yes").onclick=async e=>{e.preventDefault();const[ok,m]=await send(act,$("pin").value,$("key").value,act==="capital"?capAmount:undefined);
- if(ok&&act==="icici_link"){act="icici_login";$("askText").textContent="Log in to ICICI for today";$("askError").textContent="";$("keyLink").href=m;$("pin").hidden=true;$("key").hidden=$("keyHelp").hidden=false;$("key").focus();return}
- if(ok){if(act==="capital")capDirty=false;$("ask").close();load()}else $("askError").textContent=m};
+ if(ok&&act==="icici_link"){location.href=m;return}
+ if(ok){if(act==="capital")capDirty=false;if(act==="icici_login")$("back").textContent="";$("ask").close();load()}else $("askError").textContent=m};
 $("more").onclick=()=>{all=!all;draw()};addEventListener("resize",()=>{if(tab==="pnl")drawPnl()});document.addEventListener("visibilitychange",()=>{load();ticks()});
 // Orders by hand. The PIN stays in this page's memory only, and is typed again for every order.
 let opin="",O=null,side="buy",otype="market",offer=null,osent=false;
