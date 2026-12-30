@@ -51,7 +51,7 @@ DEFAULTS = dict(
     TARGET_R_MULTS=[1.5, 2.5, 4.0], SCALE_OUT=[0.5, 0.3, 0.2],
     ST_PERIOD=10, ST_MULT=3.0, TRAIL_TIMEFRAME="15m",
     EXIT_TIME="15:20", MAX_HOLD_DAYS=2,
-    MAX_SIGNALS_PER_DAY=5,          # best ranked first; 0 = no limit
+    MAX_SIGNALS_PER_DAY=0,          # 0 = no limit
     # --- real orders (the dashboard switch starts on Shadow) --------------
     ORDER_BROKER="dhan",            # where new real trades go: dhan or icici (breeze.py)
     CAPITAL_PER_TRADE=0.0,          # rupees per real trade until an amount is confirmed on the dashboard
@@ -69,6 +69,8 @@ DEFAULTS = dict(
     # --- running ----------------------------------------------------------
     SCAN_DELAY_SEC=3, PRICE_POLL_SEC=10, HISTORY_DAYS=30,
     DATA_CALLS_PER_SEC=3.5,         # Dhan allows 5
+    SCAN_THREADS=4,                 # candle requests in flight during a scan, inside that same rate
+    CANDLE_WAITS=[2, 3, 4, 5, 6],   # seconds before each new request for a candle Dhan does not have yet
     READY_CHECKS=60,                # nearest breakouts whose checks are refreshed after each scan
     FIRST_SCAN="09:20", LAST_SCAN="15:15", PREMARKET="08:45",
     DATA_DIR=str(BASE / "data"),
