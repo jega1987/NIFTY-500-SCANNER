@@ -111,6 +111,17 @@ without `CAPITAL_PER_TRADE` or `ORDER_BROKER`.
   share, with the same code as a signal's orders. It runs from 09:20 to 15:10 on trading days. If the sell is
   refused it keeps trying and the page says so; you can also sell the share by hand at ICICI.
 
+### Orders by hand
+
+The dashboard's **Orders** tab (`manual.py`) buys and sells Nifty 500 stocks at ICICI Direct, whether the scanner is on
+Shadow or Real. It opens with `ADMIN_PIN`, and each order is shown with its price and total and needs the PIN again.
+
+- Market orders go as a limit 0.5% beyond the last price. Limit and stop-loss orders are valid for the day.
+- A buy can carry a stop-loss: that order goes to ICICI after the buy is filled. Nothing replaces it the next day.
+- The scanner does not manage these orders: no targets, no trail, no kill switch, not in the P&L tab or the daily limits.
+- A stock in which the scanner has a real trade is refused. One buy can be at most `LIVE_MAX_CAPITAL`.
+- An order without a clear answer is looked up, never sent again.
+
 Switching back to Shadow stops new real orders; open real positions are still managed. The kill
 switch closes every open trade and stops new signals.
 

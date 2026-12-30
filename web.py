@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, unquote
 from config import cfg
 from dhan import DhanError
 from icici_candles import RESULTS, YEARS, Desk
+from manual import ManualDesk
 from ordertest import OrderDesk
 from why import explain
 
@@ -84,9 +85,11 @@ def control(worker, req, who=""):
 
 
 def serve(worker):
-    desk, order_desk = Desk(), OrderDesk(worker)
+    desk, order_desk, manual = Desk(), OrderDesk(worker), ManualDesk(worker)
     if desk.breeze.token() and not worker.icici.ready():
         worker.icici.adopt(desk.breeze.token())     # one ICICI login a day serves candles and orders
+
+    threading.Thread(target=manual.watch, daemon=True).start()
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, body, kind="application/json", goto=None):
@@ -145,12 +148,17 @@ def serve(worker):
             if size <= 4000 and self.path in ("/icici/open", "/icici/session", "/orders/check", "/orders/quote",
                                               "/orders/confirm"):
                 return self.form(size)
-            if (self.path != "/api/control" or size > 2000
+            if (self.path not in ("/api/control", "/api/manual") or size > 2000
                     or self.headers.get("Content-Type", "").split(";")[0] != "application/json"):
                 return self.reply(400, b"{}")
             try:
                 req = json.loads(self.rfile.read(size))
-                code, msg = control(worker, req, self.headers.get("X-Real-IP") or self.client_address[0])
+                who = self.headers.get("X-Real-IP") or self.client_address[0]
+                if self.path == "/api/manual":
+                    no = pin_problem(req.get("pin", ""), who)
+                    code, got = (no[0], {"message": no[1], "pin": True}) if no else manual.post(req)
+                    return self.reply(code, json.dumps(got).encode())
+                code, msg = control(worker, req, who)
             except (ValueError, AttributeError):
                 code, msg = 400, "Bad request"
             self.reply(code, json.dumps({"message": msg}).encode())
