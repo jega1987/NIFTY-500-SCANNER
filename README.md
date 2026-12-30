@@ -126,6 +126,12 @@ Shadow or Real. It opens with `ADMIN_PIN`, and each order is shown with its pric
 Switching back to Shadow stops new real orders; open real positions are still managed. The kill
 switch closes every open trade and stops new signals.
 
+## Test of ICICI's live candles, 31 Dec 2026
+
+`icici_live.py` runs beside the scanner for that one day. After the day's ICICI login it receives ICICI's ready-made
+5-minute candles, joining the stocks in steps, and after the close it compares them with Dhan's. It only receives: the
+scan and the orders do not use it. Results: `/api/icici/live`. On other days it ends at once.
+
 ## One-year backtest
 
 On Railway, with BREEZE_API_KEY set, the scanner starts `icici_candles.py` in its own low-priority process. It
