@@ -28,6 +28,8 @@ def start_download():
     if os.getenv("RAILWAY_ENVIRONMENT") and os.getenv("BREEZE_API_KEY"):
         subprocess.Popen([sys.executable, str(Path(__file__).with_name("icici_candles.py"))],
                          env={**os.environ, "DATA_CALLS_PER_SEC": "1.2"})    # with the scanner's 3.5: under Dhan's 5
+        subprocess.Popen([sys.executable, str(Path(__file__).with_name("icici_live.py"))],   # a one-day test
+                         env={**os.environ, "DATA_CALLS_PER_SEC": "0.8"})
 
 
 def live():

@@ -18,6 +18,7 @@ from ordertest import OrderDesk
 from why import explain
 
 SAVED_RESULTS = {"/api/icici/backtest": RESULTS, "/api/entries/first": "entries-" + RESULTS,
+                 "/api/icici/live": "icici-live.json",
                  **{f"/api/{y}/backtest": f"backtest-{y}.jsonl" for y in YEARS},
                  **{f"/api/entries/{y}": f"entries-backtest-{y}.jsonl" for y in YEARS}}
 PAGE = Path(__file__).with_name("dashboard.html")
