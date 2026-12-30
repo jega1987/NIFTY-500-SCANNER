@@ -320,7 +320,7 @@ class Market:
         f = self.frames[sid]
         return f[(f.timestamp >= start) & (f.timestamp <= min(end, self.clock()))].reset_index(drop=True)
 
-    def prices(self, sids, indices=()):
+    def prices(self, sids, indices=(), volumes=None):
         out = {("IDX_I", s): 100.0 for s in indices}
         for s in sids:
             f = self.frames[s]
@@ -556,3 +556,102 @@ def test_rupees_per_real_trade_from_the_dashboard(monkeypatch):
     monkeypatch.setattr(w.dhan, "funds", lambda: 1e6, raising=False)
     w.orders.open(trade(entry=600.0), "1", 0.05, [], datetime(2026, 12, 16, 10, 5))
     assert sent == [("buy", 41)]                                                # 25,000 / 600
+
+
+# ------------------------------------------------------------ order and speed of a scan
+def scan_worker(monkeypatch, names, passes=(), candles_from=None):
+    mark = datetime(2026, 12, 28, 10, 5)
+    bar = pd.DataFrame({"timestamp": [pd.Timestamp(mark) - pd.Timedelta(minutes=5)], "close": [100.0]})
+    clock, asked, taken = [0.0], [], []
+    w = Worker(type("D", (), {"throttled": 0})(), Store(":memory:"), clock=lambda: mark,
+               sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+    w.stocks = {s: {"sid": s, "usual": 100.0} for s in names}
+    w.boxes = {s: [{"hi": 99.0, "lo": 90.0, "current": False}] for s in names}
+    w.prices = {s: 100.0 for s in names}
+    monkeypatch.setattr(cfg, "SCAN_THREADS", 1)
+    monkeypatch.setattr("worker.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(w, "update_prices", lambda volumes=None: volumes is not None and volumes.update(w.day_volume))
+    monkeypatch.setattr(w, "plan_extras", lambda mark: None)
+    monkeypatch.setattr(w, "take", lambda setups, m: taken.append(([s["symbol"] for s in setups], len(asked))))
+    w.day_volume = {}
+
+    def load(sym, now):
+        asked.append(sym)
+        if asked.count(sym) <= (candles_from or {}).get(sym, 0):
+            return bar.iloc[:0]
+        return bar
+    monkeypatch.setattr(w, "load", load)
+    monkeypatch.setattr(rules, "check", lambda sym, df: (
+        ({"symbol": sym}, "PASSED", {}) if sym in passes else (None, "x", {"coil_state": w.states.get(sym)})))
+    w.states = {}
+    return w, mark, asked, taken
+
+
+def test_scan_checks_the_surge_first_and_old_breakouts_last(monkeypatch):
+    w, mark, asked, taken = scan_worker(monkeypatch, "ABCD", passes="C")
+    w.day_volume, w.states = {"A": 500, "B": 500, "C": 500, "D": 500}, {"A": "stale"}
+    w.scan(mark)
+    assert sorted(asked) == list("ABCD")
+    asked.clear(), taken.clear()
+    w.day_volume = {"A": 9999, "B": 600, "C": 1500, "D": 900}
+    assert w.likeliest(list("ABCD"), mark + timedelta(minutes=5), w.day_volume) == ["C", "D", "B", "A"]
+
+
+def test_scan_decides_at_once_and_waits_only_for_late_candles(monkeypatch):
+    w, mark, asked, taken = scan_worker(monkeypatch, "ABCD", passes="AC", candles_from={"C": 2, "D": 99})
+    w.scan(mark)
+    assert taken[0] == (["A"], 1)                               # before B was even asked for
+    assert taken[1][0] == ["C"] and asked.count("C") == 3
+    assert asked.count("D") == 1 + len(cfg.CANDLE_WAITS)
+    assert [d["symbol"] for d in w.store.decisions("2026-12-28")] == ["D"]
+    assert w.status["scan"]["passed"] == 2 and w.status["scan"]["late"] == 1
+
+
+def test_scan_stops_at_a_cancelled_login(monkeypatch):
+    w, mark, _asked, _taken = scan_worker(monkeypatch, "AB")
+
+    def refuse(sym, now):
+        raise DhanError("Invalid Token", "x", 400)
+    monkeypatch.setattr(w, "load", refuse)
+    with pytest.raises(DhanError):
+        w.scan(mark)
+
+
+def test_no_daily_limit_unless_set():
+    assert cfg.MAX_SIGNALS_PER_DAY == 0
+
+
+def test_dhan_requests_from_many_threads_keep_the_rate(monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    at = []
+
+    class Http:
+        def request(self, *a, **k):
+            at.append(time.monotonic())
+            time.sleep(.2)
+            body = {"data": {"NSE_EQ": {"7": {"last_price": 5, "volume": 90}}}}
+            return type("R", (), {"status_code": 200, "content": b"x", "json": lambda s: body})()
+    monkeypatch.setattr(cfg, "DATA_CALLS_PER_SEC", 20)
+    d = Dhan(http=Http())
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _i: d.call("POST", "/charts/intraday"), range(12)))
+    gaps = [b - a for a, b in zip(sorted(at), sorted(at)[1:])]
+    assert min(gaps) > .03 and sorted(at)[-1] - min(at) < 1.2     # in turn it would take 2.2 seconds
+    volumes = {}
+    assert d.prices(["7"], (), volumes) == {"7": 5.0} and volumes == {"7": 90.0}
+
+
+def test_scan_goes_on_when_dhan_gives_no_volumes():
+    asked = []
+
+    class D:
+        def prices(self, sids, indices=(), volumes=None):
+            asked.append(volumes is not None)
+            if volumes is not None:
+                raise DhanError("not subscribed", "806", 400)
+            return {"1": 10.0}
+    w = Worker(D(), Store(":memory:"), clock=lambda: T0)
+    w.stocks = {"A": {"sid": "1"}}
+    w.update_prices({}), w.update_prices({})
+    assert asked == [True, False, False] and w.prices == {"A": 10.0}

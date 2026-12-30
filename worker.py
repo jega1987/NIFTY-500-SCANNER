@@ -1,10 +1,10 @@
 """
-The scanner's daily loop, one thread:
+The scanner's daily loop, one thread (a scan downloads its candles on a few more):
 
   08:45   log in, load the Nifty 500 list and 30 days of 5-minute candles
   +0:03   after every 5-minute mark (09:20-15:15): one price request covers all
           500 stocks; those above a squeeze box get their exact candles from
-          Dhan and the full set of checks
+          Dhan and the full set of checks, the likeliest first, each decided at once
   hourly  after each 1-hour bar completes, every stock's candles are refreshed,
           so its box is ready before the next mark
   always  prices every 10 seconds; open trades follow the exit rules
@@ -12,6 +12,8 @@ The scanner's daily loop, one thread:
 import logging
 import threading
 import time
+from collections import Counter, deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -44,6 +46,10 @@ class Worker:
         self.next_holiday_check = None
         self.vix, self.sessions = None, []
         self.next_poll = 0.0
+        self.pool = ThreadPoolExecutor(cfg.SCAN_THREADS, thread_name_prefix="candles")
+        self.volumes = (None, {})           # (mark, {symbol: volume today}) at the last scan
+        self.has_volumes = True
+        self.old_breaks = {}                # symbol: the last mark at which its breakout was too old
         self.priced_at = None               # when Dhan last answered with prices
         self.polled = []                    # index ids that share the price poll
         self.trades = store.trades(active=True)
@@ -228,7 +234,7 @@ class Worker:
             box = rules.coil_boxes(df, next_open)
         with self.lock:
             self.frames[sym] = df
-            self.stocks[sym].update(turnover=round(turnover, 1), skip=skip)
+            self.stocks[sym].update(turnover=round(turnover, 1), skip=skip, usual=float(df["volume"].mean()))
             if box:
                 self.boxes[sym] = box
             else:
@@ -252,47 +258,101 @@ class Worker:
 
     # ---------------------------------------------------------------- scan
     def scan(self, mark):
+        """
+        Check every stock above a box, the likeliest first, and decide on each as soon as its
+        candle is in: a late decision can find the price back inside the box.
+        """
         self.note("Scanning")
-        t0 = time.monotonic()
-        self.update_prices()
+        t0, busy = time.monotonic(), getattr(self.dhan, "throttled", 0)
+        volumes = {}
+        self.update_prices(volumes)
         held = {t["symbol"] for t in self.trades if t["status"] != "CLOSED"}
         # A breakout must still be above its box at the live price to be taken,
         # so stocks at or below every box they could be breaking are done here.
         above = [s for s, bx in self.boxes.items() if s not in held
                  and self.prices.get(s, 0) > min(b["hi"] for b in bx) * 0.999]
-        passed, late, bar = 0, list(above), pd.Timestamp(mark) - pd.Timedelta(minutes=5)
-        for attempt in range(4):            # a candle can take a few seconds to appear at Dhan
-            if attempt:
-                self.sleep(4)
-            pending, late, setups = late, [], []
-            for sym in pending:
-                try:
-                    df = self.load(sym, self.clock())
-                except DhanError as exc:
-                    if exc.is_auth:
-                        raise
-                    late.append(sym)
+        queue = deque(self.likeliest(above, mark, volumes))
+        waiting, running, tries, late = [], {}, Counter(), []
+        passed, first, took, bar = 0, None, [], pd.Timestamp(mark) - pd.Timedelta(minutes=5)
+        try:
+            while queue or waiting or running:
+                now = time.monotonic()
+                queue.extendleft([s for at, s in reversed(waiting) if at <= now])
+                waiting = [w for w in waiting if w[0] > now]
+                while queue and len(running) < cfg.SCAN_THREADS:
+                    sym = queue.popleft()
+                    running[self.pool.submit(self.timed_load, sym)] = sym
+                if not running:
+                    self.sleep(max(.05, min(at for at, _s in waiting) - now))
                     continue
-                df = closed_by(df, mark)
-                if df.empty or df["timestamp"].iloc[-1] != bar:
-                    late.append(sym)
-                    continue
-                setup, reason, meta = rules.check(sym, df)
-                if setup:
-                    setups.append(setup)
-                elif meta.get("coil_state") == "breakout" and meta.get("direction") == "LONG":
-                    self.store.decide(mark, sym, reason, meta["scores"].get("composite"))
-            if setups:                      # do not hold these up for the late ones
-                passed += len(setups)
-                self.take(setups, mark)
-            if not late:
-                break
+                setups = []
+                for job in wait(running, return_when=FIRST_COMPLETED)[0]:
+                    sym = running.pop(job)
+                    try:
+                        df, secs = job.result()
+                        took.append(secs)
+                        df = closed_by(df, mark)
+                    except DhanError as exc:
+                        if exc.is_auth:
+                            raise
+                        df = None
+                    if df is None or df.empty or df["timestamp"].iloc[-1] != bar:
+                        # A candle can take a few seconds to appear at Dhan. The others go on meanwhile.
+                        if tries[sym] < len(cfg.CANDLE_WAITS):
+                            waiting.append((time.monotonic() + cfg.CANDLE_WAITS[tries[sym]], sym))
+                            tries[sym] += 1
+                        else:
+                            late.append(sym)
+                        continue
+                    setup, reason, meta = rules.check(sym, df)
+                    self.old_breaks[sym] = mark if meta.get("coil_state") == "stale" else None
+                    if setup:
+                        setups.append(setup)
+                    elif meta.get("coil_state") == "breakout" and meta.get("direction") == "LONG":
+                        self.store.decide(mark, sym, reason, meta["scores"].get("composite"))
+                if setups:
+                    passed += len(setups)
+                    self.take(setups, mark)
+                    first = first if first is not None else time.monotonic() - t0
+        finally:
+            for job in running:
+                job.cancel()
         for sym in late:
             self.store.decide(mark, sym, f"No {bar:%H:%M} candle from Dhan (no trades in it, or late)")
+        secs = time.monotonic() - t0
         self.note(error=None, last_scan=mark.isoformat(), scan={
             "stocks": len(self.stocks) - self.skipped(), "coils": len(self.boxes), "above": len(above),
-            "passed": passed, "late": len(late), "secs": round(time.monotonic() - t0, 1)})
+            "passed": passed, "late": len(late), "secs": round(secs, 1)})
+        if above:
+            log.info("Scan %s: %d stocks in %.1fs%s; a request took %.2fs, %d asked again, %d never came, "
+                     "Dhan was busy %d times", f"{mark:%H:%M}", len(above), secs,
+                     "" if first is None else f", first decision after {first:.1f}s",
+                     sum(took) / max(len(took), 1), sum(tries.values()), len(late),
+                     getattr(self.dhan, "throttled", 0) - busy)
         self.plan_extras(mark)
+
+    def timed_load(self, sym):
+        t = time.monotonic()
+        return self.load(sym, self.clock()), time.monotonic() - t
+
+    def likeliest(self, above, mark, volumes):
+        """
+        The order of checking: new breakouts before those the last scan found too old, then by the
+        volume since the last scan against the stock's usual 5 minutes. It only orders; all are checked.
+        """
+        by_sid = {v["sid"]: s for s, v in self.stocks.items()}
+        now = {by_sid[sid]: v for sid, v in volumes.items() if sid in by_sid}
+        at, before = self.volumes
+        self.volumes = (mark, now)
+        recent = at is not None and mark - at <= timedelta(minutes=10)
+        opening = mark.time() <= hhmm("09:25")
+
+        def surge(s):
+            if s not in now or not (opening or recent):
+                return 0.0
+            return (now[s] - (before.get(s, 0) if recent else 0)) / max(self.stocks[s].get("usual", 0), 1)
+        last = mark - timedelta(minutes=5)
+        return sorted(above, key=lambda s: (self.old_breaks.get(s) == last, -surge(s)))
 
     def take(self, setups, mark):
         """Gates that need more than the stock itself, then record the signals."""
@@ -432,12 +492,22 @@ class Worker:
         return out
 
     # -------------------------------------------------------- open trades
-    def update_prices(self):
+    def update_prices(self, volumes=None):
         by_sid = {v["sid"]: s for s, v in self.stocks.items()}
         for t in self.trades:                    # a held stock can leave the index
             if t["symbol"] not in self.stocks and t.get("live"):
                 by_sid[t["live"]["sid"]] = t["symbol"]
-        got = self.dhan.prices(list(by_sid), self.polled)
+        if volumes is None or not self.has_volumes:
+            got = self.dhan.prices(list(by_sid), self.polled)
+        else:
+            try:
+                got = self.dhan.prices(list(by_sid), self.polled, volumes)
+            except DhanError as exc:
+                if exc.is_auth or exc.uncertain or exc.status == 429:
+                    raise
+                log.warning("No volumes with the prices (%s): scans are ordered without them", exc)
+                self.has_volumes = False
+                got = self.dhan.prices(list(by_sid), self.polled)
         self.poll_tape(got)
         with self.lock:
             self.prices.update({by_sid[sid]: p for sid, p in got.items() if sid in by_sid})

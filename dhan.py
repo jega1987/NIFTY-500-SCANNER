@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -95,7 +96,8 @@ class Dhan:
         self.sleep = sleep
         self.token = ""
         self.token_file = Path(cfg.DATA_DIR) / "token.json"
-        self._next = {}
+        self._next, self._gate = {}, threading.Lock()
+        self.throttled = 0                  # how often Dhan said "too many requests"
 
     # ---------------------------------------------------------------- login
     def login(self):
@@ -188,10 +190,12 @@ class Dhan:
         client = self.order_http if lane == "order" else self.http
         last = None
         for attempt in range(retries):
-            wait = self._next.get(lane, 0) - time.monotonic()
-            if wait > 0:
-                self.sleep(wait)
-            self._next[lane] = time.monotonic() + gap
+            with self._gate:                    # each request takes the next free slot of its lane
+                now = time.monotonic()
+                at = max(now, self._next.get(lane, 0))
+                self._next[lane] = at + gap
+            if at > now:
+                self.sleep(at - now)
             try:
                 r = client.request(method, API + path, json=body, headers={
                     "access-token": self.token, "client-id": self.client_id,
@@ -208,8 +212,13 @@ class Dhan:
                     return data
                 code, msg = self._why(data, r)
                 last = DhanError(msg, code, r.status_code)
-                if not (code in RATE_CODES or r.status_code == 429 or r.status_code >= 500):
+                busy = code in RATE_CODES or r.status_code == 429
+                if not (busy or r.status_code >= 500):
                     raise last
+                if busy:
+                    with self._gate:            # the other threads slow down too
+                        self.throttled += 1
+                        self._next[lane] = max(self._next[lane], time.monotonic() + 1)
             if attempt + 1 < retries:
                 self.sleep(1 + attempt * 1.5)
         raise last
@@ -287,21 +296,25 @@ class Dhan:
         return (f.dropna(subset=COLS[1:5]).drop_duplicates("timestamp", keep="last")
                 .sort_values("timestamp").reset_index(drop=True))
 
-    def prices(self, sids, indices=()):
+    def prices(self, sids, indices=(), volumes=None):
         """
         {security id: last price}, up to 1,000 in one request. Indices share the
         first request and are keyed ("IDX_I", id), because their ids repeat stock ids.
+        A `volumes` dict is filled with each stock's volume today, from the fuller quote.
         """
         out = {}
         for i in range(0, max(len(sids), 1), 990):
             ask = {"NSE_EQ": [int(s) for s in sids[i:i + 990]]} if sids else {}
             if indices and i == 0:
                 ask["IDX_I"] = [int(s) for s in indices]
-            d = self.call("POST", "/marketfeed/ltp", ask, lane="quote", retries=2)
+            d = self.call("POST", f"/marketfeed/{'ltp' if volumes is None else 'quote'}", ask, lane="quote",
+                          retries=4)
             for segment, rows in (d.get("data") or {}).items():
                 for sid, row in (rows or {}).items():
                     if float(row.get("last_price") or 0) > 0:
                         out[str(sid) if segment == "NSE_EQ" else (segment, str(sid))] = float(row["last_price"])
+                    if volumes is not None and segment == "NSE_EQ":
+                        volumes[str(sid)] = float(row.get("volume") or 0)
         return out
 
     # ---------------------------------------------------------------- orders

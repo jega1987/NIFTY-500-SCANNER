@@ -48,6 +48,10 @@ On the P&L tab, shadow rupees assume the amount you type there, and charges are 
 A volume at `/app/data` keeps the trade history. Do not push or change variables between 09:15 and
 15:30: each deploy restarts the scanner, and it needs a few minutes to load its candles again.
 
+A scan checks the stocks above their box in order of volume surge, up to `SCAN_THREADS` candle requests
+at a time, and decides on each stock as soon as its candle is in. The log shows how long each scan and its
+first decision took. There is no daily limit on signals; `MAX_SIGNALS_PER_DAY` sets one.
+
 ## What differs from the F&O scanner
 
 | | F&O scanner | Here |
