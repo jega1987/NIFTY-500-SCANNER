@@ -2,13 +2,14 @@
 ICICI Direct's Breeze API: the daily login and orders. Market data stays with Dhan.
 
 ICICI has no unattended login. Each trading day you sign in on ICICI's page with
-an OTP and paste the session key it returns into the dashboard ("ICICI login").
-The key lasts until midnight, or 24 hours when that is sooner.
+an OTP. ICICI returns to the scanner with a session key (icici_return.py), or you
+paste it into the dashboard. It lasts until midnight, or 24 hours when that is sooner.
 
 ICICI accepts orders only from the static IP registered for the API key, so every
 request here goes through ORDER_PROXY when it is set. It allows 100 calls a minute
 and 5,000 a day, so all working orders are read together, in one order-list call.
 """
+import base64
 import csv
 import hashlib
 import io
@@ -54,6 +55,24 @@ def remark(ref):
     return re.sub(r"[^A-Za-z0-9]", "", ref)
 
 
+def session_key(pasted):
+    """The key alone, or the whole address ICICI sent the browser to. None when it is neither."""
+    pasted = str(pasted).strip()
+    if "apisession=" in pasted.lower():
+        query = {k.lower(): v for k, v in parse_qs(urlparse(pasted).query).items()}
+        pasted = query.get("apisession", [""])[0]
+    return pasted if re.fullmatch(r"[A-Za-z0-9]{4,64}", pasted) else None
+
+
+def account(session):
+    """The ICICI user a session belongs to: its token is the user and a key, in base64."""
+    try:
+        user, colon, _ = base64.b64decode(session["token"], validate=True).decode("ascii").partition(":")
+    except (TypeError, KeyError, ValueError):
+        return None
+    return user if colon and user else None
+
+
 class Breeze:
     name = "ICICI"
 
@@ -79,21 +98,27 @@ class Breeze:
             raise BreezeError("Set BREEZE_API_KEY and BREEZE_SECRET_KEY in the settings first", status=400)
         return LOGIN + quote_plus(self.key)
 
-    def login(self, pasted):
-        """Exchange the day's session key (or the whole address it came in) for a session."""
+    def login(self, pasted, same_account=False):
+        """
+        Exchange the day's session key (or the whole address it came in) for a session.
+        `same_account` refuses any ICICI user but the one of the last login.
+        """
         self.login_url()
-        pasted = str(pasted).strip()
-        if "apisession=" in pasted.lower():
-            query = {k.lower(): v for k, v in parse_qs(urlparse(pasted).query).items()}
-            pasted = query.get("apisession", [""])[0]
-        if not re.fullmatch(r"[A-Za-z0-9]{4,64}", pasted):
+        key = session_key(pasted)
+        if not key:
             raise BreezeError("That does not look like a session key", status=400)
-        d = self._request("GET", "customerdetails", {"SessionToken": pasted, "AppKey": self.key}, signed=False)
+        d = self._request("GET", "customerdetails", {"SessionToken": key, "AppKey": self.key}, signed=False)
         token = d.get("session_token") if isinstance(d, dict) else None
         if not token:
             raise BreezeError("ICICI gave no session for this key", status=400)
+        known = account(self.session)
+        if same_account and known and account({"token": token}) != known:
+            raise BreezeError("This login belongs to another ICICI account", "account", 400)
         self.adopt(token)
-        self.load_codes()
+        try:
+            self.load_codes()
+        except BreezeError as exc:              # logged in all the same; code() asks again before an order
+            log.warning("%s", exc)
 
     def adopt(self, token):
         """Use a session that was opened today, here or on the page /icici."""

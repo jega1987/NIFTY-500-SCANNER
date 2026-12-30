@@ -177,6 +177,10 @@ class Breeze:
             raise Refused("ICICI gave no session for this key", "login")
         self.store.set("session", {"day": self.today(), "token": d["session_token"]})
 
+    def adopt(self, token):
+        """Use the session of a login that came back through /icici/return."""
+        self.store.set("session", {"day": self.today(), "token": token})
+
     def candles(self, code, first, last):
         try:
             rows = self._ask("GET", CHARTS, params={
@@ -555,7 +559,7 @@ button{font:inherit;padding:.6rem 1.2rem}.note{background:#8882;padding:.8rem;bo
 <h1>Candles for the backtest</h1><p class="note">__STATUS__</p>
 <h2>1. Log in to ICICI</h2><form method="post" action="/icici/open" target="_blank">
 <label>ADMIN_PIN<input type="password" name="pin" autocomplete="off" required></label><button>Open ICICI login</button></form>
-<h2>2. Paste the address</h2><p>After the OTP, the browser lands on a page that may not load. Copy its whole address.</p>
+<h2>2. Paste the address, if needed</h2><p>Only if ICICI does not bring you back here by itself: copy the whole address of the page you land on.</p>
 <form method="post" action="/icici/session"><label>Address<input name="pasted" autocomplete="off" required></label>
 <label>ADMIN_PIN<input type="password" name="pin" autocomplete="off" required></label><button>Start download</button></form>"""
 
