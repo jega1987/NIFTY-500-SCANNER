@@ -46,11 +46,12 @@ def start(site):
     return {"Cookie": cookie.split(";")[0]}
 
 
+@pytest.mark.parametrize("path", ["/icici/return", "/icici/ret"])
 @pytest.mark.parametrize("how", ["address", "form", "form with underscore"])
-def test_one_step_login(site, how):
+def test_one_step_login(site, how, path):
     h = start(site)
-    r = (site.c.get("/icici/return?apisession=12345678", headers=h) if how == "address" else
-         site.c.post("/icici/return", data={"apisession" if how == "form" else "API_Session": "12345678"}, headers=h))
+    r = (site.c.get(path + "?apisession=12345678", headers=h) if how == "address" else
+         site.c.post(path, data={"apisession" if how == "form" else "API_Session": "12345678"}, headers=h))
     assert (r.status_code, r.headers["location"]) == (303, "/?icici=") and site.b.ready()
     assert "12345678" not in r.text and site.c.get("/?icici=").status_code == 200
     site.b.session = None                       # the cookie worked once

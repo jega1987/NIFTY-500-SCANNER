@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, unquote
 from config import cfg
 from dhan import DhanError
 from icici_candles import RESULTS, YEARS, Desk
-from icici_return import FINISH, PATH, Return
+from icici_return import FINISH, PATHS, Return
 from manual import ManualDesk
 from ordertest import OrderDesk
 from why import explain
@@ -110,7 +110,7 @@ def serve(worker):
         def do_GET(self):
             if self.path == "/health":
                 return self.reply(200, b'{"ok": true}')
-            if self.path.split("?")[0] == PATH:
+            if self.path.split("?")[0] in PATHS:
                 return self.icici_back("")
             if self.path.split("?")[0] == "/":
                 self.reply(200, PAGE.read_bytes(), "text/html")
@@ -161,7 +161,7 @@ def serve(worker):
 
         def do_POST(self):
             size = int(self.headers.get("Content-Length") or 0)
-            if size <= 4000 and self.path.split("?")[0] == PATH:
+            if size <= 4000 and self.path.split("?")[0] in PATHS:
                 return self.icici_back(self.rfile.read(size).decode("utf-8", "replace"))
             if size <= 4000 and self.path in ("/icici/open", "/icici/session", "/orders/check", "/orders/quote",
                                               "/orders/confirm", FINISH):
