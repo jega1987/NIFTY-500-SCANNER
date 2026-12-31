@@ -92,7 +92,8 @@ Watch the Orders column: `UNPROTECTED`, `CHECK DHAN` or `CHECK ICICI` needs you 
 `ORDER_BROKER=icici` sends new real trades to ICICI Direct (`breeze.py`). Dhan still supplies all candles and
 prices: ICICI's 5,000 calls a day cannot cover 500 stocks. Open trades stay with the broker that bought them.
 
-1. On ICICI's Breeze page, register an app. Redirect URL: the scanner's address followed by `/icici/return`. Primary IP: the address of the
+1. On ICICI's Breeze page, register an app. Redirect URL: the scanner's address followed by `/icici/return` (or the shorter `/icici/ret`: ICICI cut a
+   longer address at 60 characters). Primary IP: the address of the
    proxy in `ORDER_PROXY`. ICICI lets you change the IP once a week.
 2. Set `BREEZE_API_KEY`, `BREEZE_SECRET_KEY`, `ORDER_PROXY` and `ORDER_BROKER=icici`.
 3. Allocate money to Equity at ICICI. Unallocated money cannot buy shares.

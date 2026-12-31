@@ -1,5 +1,5 @@
 """
-The way back from ICICI's login page, /icici/return: the Redirect URL of the Breeze app.
+The way back from ICICI's login page, /icici/return or /icici/ret: the Redirect URL of the Breeze app.
 
 ICICI sends the browser here with the day's session key, in the address or in a form. The page is
 public, so a key is used at once only in the browser where ADMIN_PIN has just opened ICICI's login
@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from breeze import BreezeError, session_key
 
 log = logging.getLogger("icici")
-PATH, FINISH = "/icici/return", "/icici/finish"
+PATHS, FINISH = ("/icici/return", "/icici/ret"), "/icici/finish"    # ICICI saved only 60 characters of the address
 COOKIE, LASTS = "__Host-icici-login", 900       # seconds to finish ICICI's login and OTP
 PAGE = """<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Finish the ICICI login</title><style>body{font:16px/1.5 system-ui;max-width:26rem;margin:2rem auto;padding:0 1rem}
